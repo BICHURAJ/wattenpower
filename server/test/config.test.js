@@ -76,3 +76,12 @@ test('a comma-separated list of origins is parsed exactly', () => {
   })
   assert.deepEqual(config.corsOrigins, ['https://app.example.com', 'https://staging.example.com'])
 })
+
+test('Easy-PV is optional, but needs both the key and the account email', () => {
+  assert.equal(loadConfig({ JWT_SECRET: STRONG }).easyPv, null)
+  const config = loadConfig({ JWT_SECRET: STRONG, EASYPV_API_KEY: 'key', EASYPV_USER_EMAIL: 'pv@example.com' })
+  assert.deepEqual({ ...config.easyPv }, { apiKey: 'key', userEmail: 'pv@example.com', baseUrl: 'https://easy-pv.co.uk' })
+  assert.match(problemsFor({ JWT_SECRET: STRONG, EASYPV_API_KEY: 'key' }).join('\n'), /EASYPV_USER_EMAIL/)
+  assert.match(problemsFor({ JWT_SECRET: STRONG, EASYPV_USER_EMAIL: 'pv@example.com' }).join('\n'), /EASYPV_API_KEY/)
+  assert.match(problemsFor({ JWT_SECRET: STRONG, EASYPV_API_KEY: 'k', EASYPV_USER_EMAIL: 'a@b.c', EASYPV_BASE_URL: 'http://easy-pv.co.uk' }).join('\n'), /https/)
+})

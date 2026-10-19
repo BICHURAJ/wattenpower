@@ -141,3 +141,12 @@ test('sign-up checks name, email and password strength', () => {
   // Role is never taken from the form.
   assert.equal(validateSignup({ ...good, role: 'admin' }).role, undefined)
 })
+
+test('Easy-PV: admins and sales work in it, finance reads, engineers (no prices) get nothing', () => {
+  assert.equal(can('admin', 'easyPv', 'delete'), true)
+  assert.equal(can('sales', 'easyPv', 'create'), true)
+  assert.equal(can('sales', 'easyPv', 'delete'), false)
+  assert.equal(can('finance', 'easyPv', 'read'), true)
+  assert.equal(can('finance', 'easyPv', 'update'), false)
+  assert.equal(can('engineer', 'easyPv', 'read'), false)
+})

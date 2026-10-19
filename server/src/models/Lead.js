@@ -22,6 +22,8 @@ const LeadSchema = new mongoose.Schema({
   source: { type: String, default: 'Website' },
   status: { type: String, enum: ['New', 'Contacted', 'Survey Booked', 'Quoted', 'Closed'], default: 'New' },
   convertedClient: { type: mongoose.Schema.Types.ObjectId, ref: 'Client' },
+  // Set once the lead has been sent to Easy-PV (routes/easyPv.js), so it isn't sent twice.
+  easyPvLeadId: String,
 }, { timestamps: true })
 
 export default mongoose.model('Lead', LeadSchema)

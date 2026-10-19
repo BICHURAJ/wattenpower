@@ -27,8 +27,22 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
   return data;
 }
 
+/** A file from the API as a Blob (e.g. images, which need the sign-in token, so can't be a plain <img src>). */
+async function requestBlob(path) {
+  const token = getToken();
+  const res = await fetch("/api" + path, { headers: token ? { Authorization: "Bearer " + token } : {} });
+  if (!res.ok) {
+    const text = await res.text();
+    let message = "Request failed (" + res.status + ")";
+    try { message = JSON.parse(text).error || message; } catch { /* not JSON */ }
+    throw new Error(message);
+  }
+  return res.blob();
+}
+
 export const api = {
   get: (path) => request(path),
+  blob: (path) => requestBlob(path),
   post: (path, body) => request(path, { method: "POST", body }),
   put: (path, body) => request(path, { method: "PUT", body }),
   del: (path) => request(path, { method: "DELETE" }),

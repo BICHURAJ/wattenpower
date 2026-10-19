@@ -131,6 +131,17 @@ export function LeadsList() {
   // Converting updates the lead and creates a client.
   const canConvert = can('leads', 'update') && can('clients', 'create')
 
+  // Sending to Easy-PV creates a lead there and marks this one as sent.
+  const canSendToEasyPv = can('easyPv', 'create') && can('leads', 'update')
+  const [notice, setNotice] = useState('')
+  const sendToEasyPv = async (lead) => {
+    try {
+      await api.post('/easy-pv/from-lead/' + lead._id)
+      setNotice(lead.fullName + ' was sent to Easy-PV.')
+      reload()
+    } catch (err) { setError(err.message) }
+  }
+
   const convert = async (lead) => {
     try {
       await api.post('/leads/' + lead._id + '/convert')
@@ -149,11 +160,18 @@ export function LeadsList() {
     {
       key: 'actions',
       header: 'Actions',
-      render: (r) => r.convertedClient
-        ? <span className="text-xs text-slate-400">Converted</span>
-        : canConvert
-          ? <button className="text-brand-600 text-sm hover:underline" onClick={() => convert(r)}>Convert to client</button>
-          : <span className="text-xs text-slate-400">Not converted</span>,
+      render: (r) => (
+        <span className="flex flex-wrap gap-3">
+          {r.convertedClient
+            ? <span className="text-xs text-slate-400">Converted</span>
+            : canConvert
+              ? <button className="text-brand-600 text-sm hover:underline" onClick={() => convert(r)}>Convert to client</button>
+              : <span className="text-xs text-slate-400">Not converted</span>}
+          {r.easyPvLeadId
+            ? <span className="text-xs text-slate-400">In Easy-PV</span>
+            : canSendToEasyPv && <button className="text-brand-600 text-sm hover:underline" onClick={() => sendToEasyPv(r)}>Send to Easy-PV</button>}
+        </span>
+      ),
     },
   ]
 
@@ -164,6 +182,7 @@ export function LeadsList() {
       </PageHeader>
 
       <Banner onDismiss={() => setError('')}>{error}</Banner>
+      <Banner kind="success" onDismiss={() => setNotice('')}>{notice}</Banner>
 
       <Card bodyClass="">
         <div className="flex flex-wrap gap-2 p-4 border-b border-slate-200">

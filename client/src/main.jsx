@@ -18,6 +18,7 @@ import LeadCapture, { LeadsList } from './pages/LeadCapture'
 import { QuotationsList, QuotationCreate, QuotationEdit, QuotationDetails } from './pages/Quotations'
 import { InstallationsList, InstallationDetails, InstallationCertification } from './pages/Installations'
 import { SupportList, GrantsList, GrantSubmission } from './pages/Support'
+import EasyPv, { EasyPvProject } from './pages/EasyPv'
 import { ComplianceHub, StockInventory, VansTools, Engineers, DocumentsPage } from './pages/Operations'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -39,6 +40,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="quotations/new" element={<QuotationCreate />} />
             <Route path="quotations/:id" element={<QuotationDetails />} />
             <Route path="quotations/:id/edit" element={<QuotationEdit />} />
+            <Route path="easy-pv" element={<EasyPv />} />
+            <Route path="easy-pv/projects/:id" element={<EasyPvProject />} />
             <Route path="installations" element={<InstallationsList />} />
             <Route path="installations/:id" element={<InstallationDetails />} />
             <Route path="installations/:id/certification" element={<InstallationCertification />} />

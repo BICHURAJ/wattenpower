@@ -22,6 +22,7 @@ const NAV_GROUPS = [
       { to: '/clients', label: 'Clients', resource: 'clients', icon: 'M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z' },
       { to: '/leads', label: 'Website Leads', resource: 'leads', icon: 'M4 4h16v12H5.2L4 17.2V4Z' },
       { to: '/quotations', label: 'Quotations', resource: 'quotations', icon: 'M6 2h9l5 5v15H6V2Zm9 0v5h5' },
+      { to: '/easy-pv', label: 'Easy-PV Designs', resource: 'easyPv', icon: 'M3 20h18M5 20l2-9h10l2 9M9 11l-.8 9m7.6-9 .8 9M6 15.5h12M12 2v2m-5 .5 1.2 1.2M17 4.5l-1.2 1.2' },
     ],
   },
   {

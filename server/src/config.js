@@ -75,6 +75,24 @@ function parseTrustProxy(value, problems) {
   return hops
 }
 
+/**
+ * Easy-PV (solar design software) API access. Optional: without an API key the
+ * Easy-PV page says it isn't set up. The key stays on the server -- the browser
+ * only ever talks to our API.
+ */
+function parseEasyPv(env, problems) {
+  const apiKey = String(env.EASYPV_API_KEY || '').trim()
+  const userEmail = String(env.EASYPV_USER_EMAIL || '').trim()
+  const rawBase = String(env.EASYPV_BASE_URL || '').trim() || 'https://easy-pv.co.uk'
+  if (!apiKey && !userEmail) return null
+  if (!apiKey) problems.push('EASYPV_USER_EMAIL is set but EASYPV_API_KEY is not. Set both, or neither to turn Easy-PV off.')
+  if (!userEmail) problems.push('EASYPV_API_KEY is set but EASYPV_USER_EMAIL (the Easy-PV account email) is not.')
+  let baseUrl = null
+  try { baseUrl = new URL(rawBase).origin } catch { /* reported below */ }
+  if (!baseUrl || !baseUrl.startsWith('https://')) problems.push('EASYPV_BASE_URL must be an https:// address, e.g. https://easy-pv.co.uk')
+  return Object.freeze({ apiKey, userEmail, baseUrl })
+}
+
 let current = null
 
 /** Reads and checks the environment. Throws a ConfigError listing every problem. */
@@ -84,8 +102,9 @@ export function loadConfig(env = process.env) {
   checkJwtSecret(env.JWT_SECRET, problems)
   const corsOrigins = parseOrigins(env.CORS_ALLOWED_ORIGINS, isProduction, problems)
   const trustProxy = parseTrustProxy(env.TRUST_PROXY, problems)
+  const easyPv = parseEasyPv(env, problems)
   if (problems.length) throw new ConfigError(problems)
-  current = Object.freeze({ isProduction, jwtSecret: env.JWT_SECRET, corsOrigins: Object.freeze(corsOrigins), trustProxy })
+  current = Object.freeze({ isProduction, jwtSecret: env.JWT_SECRET, corsOrigins: Object.freeze(corsOrigins), trustProxy, easyPv })
   return current
 }
 

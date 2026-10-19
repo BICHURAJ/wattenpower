@@ -13,6 +13,7 @@ import installationRoutes from './installations.js'
 import siteSurveyRoutes from './siteSurveys.js'
 import { engineerReport } from './engineerReport.js'
 import photoRoutes from './photos.js'
+import easyPvRoutes from './easyPv.js'
 
 import Client from '../models/Client.js'
 import Lead from '../models/Lead.js'
@@ -53,6 +54,9 @@ router.use('/installations', installationRoutes)
 // Site surveys (Operations > Site Survey) and job photos (checked in photos.js).
 router.use('/site-surveys', authorize('siteSurveys'), siteSurveyRoutes)
 router.use('/photos', photoRoutes)
+// Easy-PV solar design projects and leads. Reading needs easyPv read; each
+// write route checks create/update/delete itself (most are POSTs to Easy-PV).
+router.use('/easy-pv', requirePermission('easyPv', 'read'), easyPvRoutes)
 
 // Delete a client. Quotations, installations and support tickets must keep
 // their client, so a client that has any is refused -- mark it Inactive instead.

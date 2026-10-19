@@ -169,8 +169,33 @@ All endpoints are under `/api` and need a bearer token except where noted.
 | POST | `/installations/:id/dno-notify` | Record the DNO notification |
 | GET/POST | `/installations/:id/certification` | The electrical certificate |
 | POST | `/grants/:id/submit` | Submit the OLEV claim |
+| GET | `/easy-pv/status` | Whether Easy-PV is set up |
+| POST | `/easy-pv/projects/list` | Easy-PV projects created between `start` and `end` |
+| POST/GET/PUT | `/easy-pv/projects`, `/easy-pv/projects/:id` | Create, read, update an Easy-PV project |
+| POST | `/easy-pv/projects/:id/archive` | Archive it in Easy-PV |
+| GET | `/easy-pv/projects/:id/forms`, `/forms/:form` | Its forms |
+| GET | `/easy-pv/files?type=&id=`, `/easy-pv/files/file?...` | Its files (streamed through) |
+| POST/PUT/DELETE | `/easy-pv/leads/fetch`, `/easy-pv/leads`, `/easy-pv/leads/:id` | Easy-PV's leads |
+| POST | `/easy-pv/from-lead/:id` | Send a website lead to Easy-PV |
 
 Every list endpoint supports `?q=` search, status filters, and `?page=&limit=`.
+
+### Easy-PV
+
+The Easy-PV page (Sales > Easy-PV Designs) needs `EASYPV_API_KEY` and
+`EASYPV_USER_EMAIL` in `server/.env` (or `docker.env`). The key stays on the
+server; the browser only calls `/api/easy-pv`. Listing projects needs a CRM
+key. Unarchive, soft/hard delete and Easy-PV's internal file endpoints need a
+signed-in Easy-PV browser session rather than an API key, so do those in
+Easy-PV itself.
+
+**Modern proposal** (Easy-PV page, and "Modern version" on a project's
+proposal) rebuilds an Easy-PV customer proposal PDF in our own style. The PDF
+is read in the browser (`client/src/reports/easyPvProposal.js`, pdf.js) and the
+new one drawn with jsPDF (`modernProposal.js`) in Montserrat
+(`client/public/fonts`, SIL Open Font Licence). Nothing is uploaded. If
+Easy-PV changes its proposal layout, update the parser and its fixtures in
+`client/test/fixtures`.
 
 ## Prototype limits
 

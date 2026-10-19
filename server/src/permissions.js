@@ -18,6 +18,10 @@
 // fill in surveys). photos are job photos from survey to handover (create =
 // add, and remove your own; delete = remove anyone's). Completing a survey also
 // needs installationProgress, as it ticks the job's survey step.
+//
+// easyPv is the Easy-PV solar design page (projects, forms, files and leads in
+// Easy-PV). Its project data includes the parts list with prices, so engineers
+// don't get it by default.
 
 export const ROLES = ['admin', 'finance', 'sales', 'engineer']
 
@@ -40,19 +44,19 @@ export const PERMISSIONS = {
     dashboard: R, clients: ALL, leads: ALL, quotations: ALL, installations: ALL, tickets: ALL, grants: ALL,
     engineers: ALL, compliance: ALL, documents: ALL, stock: ALL, vans: ALL, tools: ALL, activities: R, users: ALL,
     quoteValues: R, installationProgress: ['update'], allActivity: R, systemDesign: RU,
-    siteSurveys: ALL, photos: ALL,
+    siteSurveys: ALL, photos: ALL, easyPv: ALL,
   },
   // Money: grant claims, quote values and payment terms, stock costs.
   finance: {
     dashboard: R, clients: R, leads: R, quotations: RU, installations: R, tickets: R, grants: RCU,
     engineers: R, compliance: R, documents: R, stock: RU, vans: R, tools: R, activities: R,
-    quoteValues: R, siteSurveys: R, photos: R,
+    quoteValues: R, siteSurveys: R, photos: R, easyPv: R,
   },
   // Enquiry to accepted quote, and booking the job.
   sales: {
     dashboard: R, clients: RCU, leads: ALL, quotations: RCU, installations: RCU, tickets: RCU, grants: R,
     engineers: R, compliance: R, documents: R, stock: R, vans: R, tools: R, activities: R,
-    siteSurveys: RU, photos: RCU,
+    siteSurveys: RU, photos: RCU, easyPv: RCU,
   },
   // Doing the work: job progress, certificates, support visits, kit. No prices.
   engineer: {
@@ -77,6 +81,7 @@ export const AREAS = [
   { key: 'clients', label: 'Clients', resources: ['clients'] },
   { key: 'leads', label: 'Website Leads', resources: ['leads'] },
   { key: 'quotations', label: 'Quotations', resources: ['quotations'] },
+  { key: 'easyPv', label: 'Easy-PV', resources: ['easyPv'] },
   { key: 'installations', label: 'Installations', resources: ['installations'] },
   { key: 'tickets', label: 'Post-Install Support', resources: ['tickets'] },
   { key: 'grants', label: 'OZEV Grants', resources: ['grants'] },
