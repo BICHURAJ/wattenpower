@@ -652,9 +652,18 @@ export function InstallationDetails() {
     if (step.fromQuote) return quoteAccepted
     return Boolean(install.progress?.[step.key])
   }
+  // The Handover step stays locked until the handover is completed (Handover tab); then it can be ticked here.
+  const handoverReady = Boolean(install.handover?.completedAt)
 
   const toggleStage = async (key) => {
     try {
+      // Ticking Handover goes through the handover record, which the server checks. Completing
+      // the job with the handover recorded but its step unticked does the same: the server ticks
+      // Handover and, with every step done, completes the job.
+      if ((key === 'handover' || (key === COMPLETED && handoverReady && install.status !== 'Completed')) && !install.progress?.handover) {
+        await api.post('/installations/' + id + '/handover/complete')
+        return reload()
+      }
       // The last step is the job's status, not a progress flag.
       const change = key === COMPLETED
         ? { status: install.status === 'Completed' ? 'In Progress' : 'Completed' }
@@ -844,7 +853,8 @@ export function InstallationDetails() {
               const fromQuote = Boolean(step.fromQuote)
               const done = doneAt(index)
               // Steps go in order: each one waits for every step above it...
-              const waitingFor = done ? null : panel.slice(0, index).find((_, i) => !doneAt(i))
+              // (Completed doesn't wait on a Handover step whose handover is already completed.)
+              const waitingFor = done ? null : panel.slice(0, index).find((s, i) => !doneAt(i) && !(key === COMPLETED && s.key === 'handover' && handoverReady))
               const locked = Boolean(waitingFor)
               // ...and a done step can only be unticked while nothing after it is done.
               const laterDone = done && panel.slice(index + 1).some((s, i) => !s.fromQuote && doneAt(index + 1 + i))
@@ -852,20 +862,23 @@ export function InstallationDetails() {
               const final = done && Boolean(step.final)
               // The survey step is ticked by completing the site survey, when the job has one open.
               const bySurvey = key === 'siteSurveyCompleted' && !done && survey && survey.status !== 'Completed'
-              // Handover is ticked by completing the handover record.
-              const byHandover = key === 'handover' && !done
+              // Handover is ticked by completing the handover record; once completed it can be ticked here too.
+              const byHandover = key === 'handover' && !done && !handoverReady
               // The DNO step waits for the network operator's approval.
               const dnoWaiting = key === 'dnoApplication' && !done && ['Awaiting approval', 'Rejected'].includes(install.dno?.status)
+              // Ready to tick from here: shown as a green outline so it doesn't look locked.
+              const handoverTickable = key === 'handover' && !done && handoverReady && !locked && !onHold && canProgress
               const disabled = locked || laterDone || fromQuote || final || onHold || !canProgress || bySurvey || byHandover || dnoWaiting
               let hint = done ? 'Completed' : 'Pending'
               if (locked) hint = index > quoteStep && waitingFor.fromQuote ? 'Waiting for quote acceptance' : 'Waiting for "' + waitingFor.label + '"'
               if (onHold && !done && !fromQuote) hint = 'On hold'
               if (fromQuote) hint = quote ? quote.quoteNo + ' · ' + quote.status : 'No quotation linked'
               if (bySurvey) hint = 'Site survey ' + survey.status.toLowerCase() + ' · ' + (survey.progress?.percent || 0) + '% covered'
-              if (byHandover && !locked) hint = 'Recorded in the Handover tab'
+              if (byHandover && !locked) hint = 'Complete the handover first'
+              if (key === 'handover' && !done && handoverReady && !locked && !onHold) hint = 'Handover completed · tick to mark done'
               if (dnoWaiting && !locked) hint = 'DNO ' + dnoSummary(install.dno).toLowerCase()
               const title = bySurvey ? 'Completed from the site survey'
-                : byHandover ? 'Completed from the Handover tab'
+                : byHandover ? 'Complete the handover (Handover tab) to unlock this'
                 : dnoWaiting ? 'Waiting for the DNO -- record the decision in the Compliance tab'
                 : fromQuote ? 'Set from the quotation status'
                 : onHold ? 'Resume the job to change its progress'
@@ -879,10 +892,10 @@ export function InstallationDetails() {
                     onClick={() => toggleStage(key)}
                     disabled={disabled}
                     className={'mt-0.5 grid place-items-center w-5 h-5 rounded-full text-[11px] shrink-0 transition-colors disabled:cursor-not-allowed ' +
-                      (done ? 'bg-emerald-500 text-white' : locked ? 'bg-slate-100 text-slate-300' : 'bg-slate-200 text-slate-400 hover:bg-slate-300 disabled:hover:bg-slate-200')}
+                      (done ? 'bg-emerald-500 text-white' : handoverTickable ? 'bg-emerald-50 text-emerald-600 ring-2 ring-emerald-400 hover:bg-emerald-100' : locked ? 'bg-slate-100 text-slate-300' : 'bg-slate-200 text-slate-400 hover:bg-slate-300 disabled:hover:bg-slate-200')}
                     title={title}
                   >
-                    {done ? '✓' : locked ? '🔒' : ''}
+                    {done || handoverTickable ? '✓' : locked ? '🔒' : ''}
                   </button>
                   <div>
                     <p className={'text-sm ' + (done ? 'text-slate-800' : locked ? 'text-slate-400' : 'text-slate-500')}>{label}</p>

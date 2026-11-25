@@ -224,7 +224,9 @@ router.post('/:id/handover/complete', async (req, res, next) => {
     if (!needProgressRight(req, res)) return
     const job = await Installation.findById(req.params.id)
     if (!job) return res.status(404).json({ error: 'Installation not found' })
-    if (job.handover?.completedAt) return res.json(handoverView(job))
+    // Already handed over: nothing to do -- unless the Handover step was unticked since, then it's ticked again.
+    const recorded = Boolean(job.handover?.completedAt)
+    if (recorded && stepDone(job.progress, 'handover')) return res.json(handoverView(job))
     if (job.status === 'On Hold') return res.status(409).json({ error: 'This job is on hold. Resume it before handing over.' })
     const p = handoverProgress(job.products, job.handover?.answers)
     if (p.missing.length) {
@@ -236,9 +238,11 @@ router.post('/:id/handover/complete', async (req, res, next) => {
     const problem = progressOrderProblem(job.products, before, { ...before, handover: true })
     if (problem) return res.status(409).json({ error: problem.message })
 
-    job.handover.completedAt = new Date()
-    job.handover.completedBy = req.user.name
-    job.markModified('handover')
+    if (!recorded) {
+      job.handover.completedAt = new Date()
+      job.handover.completedBy = req.user.name
+      job.markModified('handover')
+    }
     job.progress.set('handover', true)
     job.$locals.fromHandover = true
     const all = { ...before, handover: true }
