@@ -6,10 +6,10 @@ import { PageHeader, Card, Badge, Table, Tabs, Modal, Field, Banner, Loading, Se
 import ModernProposalModal from '../components/ModernProposal'
 
 /*
- * Easy-PV (solar PV design software): projects, their forms and files, and
+ * Easy-PV (solar PV design software): projects and
  * Easy-PV's own leads. Everything goes through /api/easy-pv, which holds the
  * API key. Easy-PV's responses aren't fully documented, so the helpers below
- * read them defensively and the raw data is always one click away.
+ * read them defensively.
  */
 
 const PROJECT_STATUSES = ['Lead', 'Quoted', 'Sold', 'Installed', 'Lost']
@@ -35,13 +35,12 @@ const first = (...values) => values.find((v) => v !== undefined && v !== null &&
 function projectRow(p) {
   const meta = p.meta || p.projectMeta || p
   return {
-    _id: String(first(p.projectId, p.id, p.project_id, '')),
+    _id: String(first(p.ID, p.projectId, p.id, p.project_id) ?? ''),
     name: first(meta.projectName, p.projectName, p.name),
     customer: first(meta.customerName, p.customerName),
     address: [first(meta.address, p.address), first(meta.postcode, p.postcode)].filter(Boolean).join(', '),
     status: first(meta.status, p.status),
     created: first(p.created, p.createdAt, p.dateCreated, p.created_at, meta.created),
-    raw: p,
   }
 }
 
@@ -59,10 +58,30 @@ function leadRow(l) {
   }
 }
 
-/** Any JSON, as nested label / value lists (for forms and data whose shape we don't know). */
+/** "customerEmail" / "roof_pitch" -> "Customer email" / "Roof pitch". */
+export function labelFor(key) {
+  const words = String(key).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase()
+  return words ? words[0].toUpperCase() + words.slice(1) : String(key)
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/
+
+/** One plain value, made readable: Yes/No, dates, and clickable web links. */
+function PlainValue({ value }) {
+  if (typeof value === 'boolean') return <span>{value ? 'Yes' : 'No'}</span>
+  const text = String(value)
+  if (/^https?:\/\/\S+$/i.test(text)) return <a href={text} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline break-all">{text}</a>
+  if (ISO_DATE.test(text) && !Number.isNaN(Date.parse(text))) {
+    const d = new Date(text)
+    return <span title={text}>{text.length > 10 ? d.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : shortDate(text)}</span>
+  }
+  return <span className="break-words">{text}</span>
+}
+
+/** Any JSON, as nested label / value lists (for data whose shape we don't know). */
 export function DataView({ value, depth = 0 }) {
   if (value === null || value === undefined || value === '') return <span className="text-slate-300">--</span>
-  if (typeof value !== 'object') return <span className="break-words">{String(value)}</span>
+  if (typeof value !== 'object') return <PlainValue value={value} />
   const entries = Array.isArray(value) ? value.map((v, i) => [i + 1, v]) : Object.entries(value)
   if (!entries.length) return <span className="text-slate-300">(empty)</span>
   if (depth > 4) return <code className="text-xs text-slate-500 break-all">{JSON.stringify(value).slice(0, 300)}</code>
@@ -70,20 +89,11 @@ export function DataView({ value, depth = 0 }) {
     <dl className={'grid grid-cols-[minmax(90px,auto),1fr] gap-x-3 gap-y-1 text-sm ' + (depth ? 'pl-3 border-l border-slate-100' : '')}>
       {entries.map(([key, v]) => (
         <div key={key} className="contents">
-          <dt className="text-xs text-slate-400 pt-0.5 break-words">{key}</dt>
+          <dt className="text-xs text-slate-400 pt-0.5 break-words">{Array.isArray(value) ? key : labelFor(key)}</dt>
           <dd className="min-w-0 text-slate-700"><DataView value={v} depth={depth + 1} /></dd>
         </div>
       ))}
     </dl>
-  )
-}
-
-function RawJson({ data, label = 'Raw data from Easy-PV' }) {
-  return (
-    <details className="mt-3">
-      <summary className="cursor-pointer text-xs text-slate-400 hover:text-slate-600">{label}</summary>
-      <pre className="mt-2 max-h-96 overflow-auto rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{JSON.stringify(data, null, 2)}</pre>
-    </details>
   )
 }
 
@@ -134,7 +144,6 @@ function ProjectsTab() {
   const [range, setRange] = useState({ start: daysAgo(90), end: today() })
   const [search, setSearch] = useState('')
   const [rows, setRows] = useState(null)
-  const [raw, setRaw] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -144,7 +153,6 @@ function ProjectsTab() {
     setError('')
     try {
       const data = await api.post('/easy-pv/projects/list', range)
-      setRaw(data)
       setRows(listFrom(data).map(projectRow))
     } catch (err) { setError(err.message); setRows([]) }
     finally { setBusy(false) }
@@ -159,12 +167,8 @@ function ProjectsTab() {
   })
 
   const columns = [
-    { key: 'name', header: 'Project', render: (r) => (
-      <span>
-        <span className="font-medium text-slate-900">{r.name || r.customer || 'Project ' + r._id}</span>
-        <span className="block text-xs text-slate-400">#{r._id}</span>
-      </span>
-    ) },
+    { key: '_id', header: 'Project ID', render: (r) => (r._id ? <span className="font-mono text-slate-700">{r._id}</span> : '--') },
+    { key: 'name', header: 'Project', render: (r) => <span className="font-medium text-slate-900">{r.name || r.customer || 'Project ' + r._id}</span> },
     { key: 'customer', header: 'Customer', render: (r) => r.customer || '--' },
     { key: 'address', header: 'Address', render: (r) => r.address || '--' },
     { key: 'created', header: 'Created', render: (r) => (r.created ? shortDate(r.created) : '--') },
@@ -197,7 +201,6 @@ function ProjectsTab() {
           />
         )}
       </Card>
-      {raw && <RawJson data={raw} />}
 
       <ProjectModal
         open={creating}
@@ -282,7 +285,7 @@ export function EasyPvProject() {
   if (error) {
     return (
       <>
-        <PageHeader title={'Easy-PV project #' + id}><Link to="/easy-pv" className="btn-secondary">Back</Link></PageHeader>
+        <PageHeader title={'Easy-PV project ' + id}><Link to="/easy-pv" className="btn-secondary">Back</Link></PageHeader>
         <Banner>{error}</Banner>
       </>
     )
@@ -293,7 +296,7 @@ export function EasyPvProject() {
   const components = data?.projectComponents
   const componentCount = components && typeof components === 'object' ? Object.keys(components).length : 0
   const orderLink = first(projectData.orderLink, projectData.order_link, projectData.cart?.orderLink)
-  const title = first(meta.projectName, meta.customerName, 'Project #' + id)
+  const title = first(meta.projectName, meta.customerName, 'Project ' + id)
   const editable = Object.fromEntries(Object.keys(EMPTY_PROJECT).map((k) => [k, meta[k] ?? EMPTY_PROJECT[k]]))
 
   const archive = async () => {
@@ -306,7 +309,7 @@ export function EasyPvProject() {
 
   return (
     <>
-      <PageHeader title={title} subtitle={'Easy-PV project #' + id + (meta.address ? ' · ' + meta.address : '')}>
+      <PageHeader title={title} subtitle={'Easy-PV project ' + id + (meta.address ? ' · ' + meta.address : '')}>
         <Link to="/easy-pv" className="btn-secondary">Back</Link>
         {orderLink && <a href={orderLink} target="_blank" rel="noreferrer" className="btn-secondary">Order link</a>}
         {can('easyPv', 'update') && <button className="btn-secondary" onClick={archive}>Archive</button>}
@@ -315,17 +318,18 @@ export function EasyPvProject() {
       <Banner onDismiss={() => setActionError('')}>{actionError}</Banner>
       <Banner kind="success" onDismiss={() => setNotice('')}>{notice}</Banner>
 
+      <EmailStatus emails={projectData.emails} customerEmail={meta.customerEmail} className="mb-4" />
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Details" subtitle={componentCount ? componentCount + ' design component' + (componentCount === 1 ? '' : 's') : undefined}>
           <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-2 text-sm">
             {[
+              ['Project ID', <span className="font-mono">{id}</span>],
               ['Customer', meta.customerName],
-              ['Email', meta.customerEmail],
-              ['Phone', meta.customerPhone],
+              ['Email', meta.customerEmail && <a href={'mailto:' + meta.customerEmail} className="text-brand-600 hover:underline">{meta.customerEmail}</a>],
+              ['Phone', meta.customerPhone && <a href={'tel:' + meta.customerPhone} className="text-brand-600 hover:underline">{meta.customerPhone}</a>],
               ['Address', [meta.address, meta.postcode].filter(Boolean).join(', ')],
               ['Status', meta.status && <Badge>{meta.status}</Badge>],
               ['Type', meta.projectType],
-              ['Location', meta.lat && meta.lng ? meta.lat + ', ' + meta.lng : null],
             ].map(([label, value]) => (
               <div key={label} className="contents">
                 <dt className="text-slate-400">{label}</dt>
@@ -333,14 +337,12 @@ export function EasyPvProject() {
               </div>
             ))}
           </dl>
-          <RawJson data={data} label="All project data" />
         </Card>
         <div className="space-y-4 min-w-0">
           <ProposalCard projectId={id} projectData={projectData} />
-          <FormsCard projectId={id} />
         </div>
       </div>
-      <FilesCard objectId={id} className="mt-4" />
+      <SystemDesign data={data} className="mt-4" />
 
       <ProjectModal
         open={editing}
@@ -353,91 +355,243 @@ export function EasyPvProject() {
   )
 }
 
-function FormsCard({ projectId }) {
-  const { data, loading, error } = useFetch('/easy-pv/projects/' + projectId + '/forms')
-  const [open, setOpen] = useState(null)
-  const [form, setForm] = useState({ loading: false, data: null, error: '' })
-
-  // The list may be an array of keys, of { key, name } objects, or an object keyed by form.
-  const forms = Array.isArray(data)
-    ? data.map((f) => (typeof f === 'string' ? { key: f, label: f } : { key: first(f.key, f.form, f.id), label: first(f.name, f.title, f.key, f.form), category: f.formCategory || f.category }))
-    : data && typeof data === 'object'
-      ? Object.entries(data.forms || data).map(([key, f]) => ({ key, label: first(f?.name, f?.title, key), category: f?.formCategory || f?.category }))
-      : []
-
-  const view = async (f) => {
-    setOpen(f)
-    setForm({ loading: true, data: null, error: '' })
-    try {
-      const result = await api.get('/easy-pv/projects/' + projectId + '/forms/' + encodeURIComponent(f.key) + qs({ formCategory: f.category }))
-      setForm({ loading: false, data: result, error: '' })
-    } catch (err) { setForm({ loading: false, data: null, error: err.message }) }
-  }
-
-  return (
-    <Card title="Forms" subtitle="Surveys and paperwork filled in on Easy-PV">
-      {loading ? <Loading /> : error ? <Banner>{error}</Banner> : !forms.length ? (
-        <p className="text-sm text-slate-400">No forms on this project.</p>
-      ) : (
-        <ul className="divide-y divide-slate-100 -my-2">
-          {forms.filter((f) => f.key).map((f) => (
-            <li key={f.key} className="flex items-center justify-between gap-3 py-2">
-              <span className="text-sm text-slate-700 break-words">{f.label}</span>
-              <button className="text-brand-600 text-sm hover:underline shrink-0" onClick={() => view(f)}>View</button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <Modal open={Boolean(open)} title={open?.label || 'Form'} onClose={() => setOpen(null)} width="max-w-3xl">
-        {form.loading ? <Loading /> : form.error ? <Banner>{form.error}</Banner> : (
-          <>
-            <DataView value={form.data} />
-            <RawJson data={form.data} />
-          </>
-        )}
-      </Modal>
-    </Card>
-  )
+// Names for the documents Easy-PV emails out; anything else gets a label made from its key.
+const EMAIL_DOCS = {
+  g99_A1_2: 'G99 application (form A1-2)',
+  g99: 'G99 application',
+  g98: 'G98 notification',
+  letterOfConsent: 'Letter of consent',
+  proposal: 'Proposal',
+  quote: 'Quote',
+  contract: 'Contract',
 }
 
-const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i
+// Easy-PV keys emails as "<purpose>-<document>", e.g. "sign-letterOfConsent".
+const EMAIL_PURPOSES = { sign: 'Sent for signature', send: 'Sent to customer', share: 'Shared with customer' }
 
-/** The files on an Easy-PV object (a project by default), grouped by category, with image previews. */
-function FilesCard({ objectId, className = '' }) {
-  const [type, setType] = useState('projects')
-  const [applied, setApplied] = useState('projects')
-  const { data, loading, error } = useFetch('/easy-pv/files' + qs({ type: applied, id: objectId }))
+/** "16/10/2026 @ 10:33" (Easy-PV's format) or an ISO date -> Date, or null. */
+function emailDate(text) {
+  const m = String(text || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\D+(\d{1,2}):(\d{2}))?/)
+  const d = m ? new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)) : new Date(text)
+  return Number.isNaN(d.getTime()) ? null : d
+}
 
-  // Usually { category: [file names] }; tolerate a flat array too.
-  const groups = fileGroups(data)
+function timeAgo(date) {
+  const days = Math.floor((Date.now() - date.getTime()) / 86400000)
+  if (days < 1) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 30) return days + ' days ago'
+  const months = Math.floor(days / 30)
+  return months < 12 ? months + (months === 1 ? ' month ago' : ' months ago') : Math.floor(months / 12) + (months < 24 ? ' year ago' : ' years ago')
+}
+
+/** Which documents Easy-PV has emailed for this project, and when. */
+function EmailStatus({ emails, customerEmail, className = '' }) {
+  const rows = Object.entries(emails && typeof emails === 'object' ? emails : {}).map(([key, e]) => {
+    const [purpose, ...rest] = key.includes('-') ? key.split('-') : ['', key]
+    const doc = rest.join('-') || key
+    const date = emailDate(e?.lastSent)
+    return {
+      key,
+      name: EMAIL_DOCS[doc] || labelFor(doc),
+      purpose: EMAIL_PURPOSES[purpose] || (purpose ? labelFor(purpose) : 'Email'),
+      sent: Boolean(e?.sent),
+      date,
+      raw: e?.lastSent,
+    }
+  }).sort((a, b) => (b.date?.getTime() || 0) - (a.date?.getTime() || 0))
+  const sentCount = rows.filter((r) => r.sent).length
 
   return (
     <Card
       className={className}
-      title="Files"
-      subtitle="Images and documents stored in Easy-PV"
-      action={(
-        <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); setApplied(type.trim() || 'projects') }}>
-          <input className="input w-36" value={type} onChange={(e) => setType(e.target.value)} title="Easy-PV object type" />
-          <button className="btn-secondary">Show</button>
-        </form>
+      title="Email status"
+      subtitle={rows.length ? sentCount + ' of ' + rows.length + ' document' + (rows.length === 1 ? '' : 's') + ' emailed from Easy-PV' : 'Documents emailed to the customer from Easy-PV'}
+      action={rows.length > 0 && (
+        <Badge tone={sentCount === rows.length ? 'green' : 'amber'}>{sentCount === rows.length ? 'All sent' : rows.length - sentCount + ' not sent'}</Badge>
       )}
     >
-      {loading ? <Loading /> : error ? <Banner>{error}</Banner> : !groups.length ? (
-        <p className="text-sm text-slate-400">No files.</p>
-      ) : groups.map(([category, names]) => {
-        return (
-          <div key={category} className="mb-4 last:mb-0">
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-400 mb-2">{category} ({names.length})</p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-              {names.map((name) => (
-                <EasyPvFile key={name} type={applied} id={objectId} category={category} name={name} />
-              ))}
-            </div>
+      {!rows.length ? (
+        <p className="text-sm text-slate-500">
+          Nothing has been emailed from Easy-PV for this project yet.
+          {!customerEmail && ' Add the customer’s email in Edit details first.'}
+        </p>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {rows.map((r) => (
+            <li key={r.key} className={'flex items-start gap-3 rounded-lg border px-3 py-3 ' + (r.sent ? 'border-emerald-100 bg-emerald-50/50' : 'border-amber-100 bg-amber-50/50')}>
+              <span
+                aria-hidden="true"
+                className={'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ' + (r.sent ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700')}
+              >
+                {r.sent ? '✓' : '!'}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-slate-900 break-words">{r.name}</p>
+                <p className="text-xs text-slate-500">{r.purpose}</p>
+                <p className={'text-xs mt-1 ' + (r.sent ? 'text-emerald-700' : 'text-amber-700')}>
+                  {r.sent ? 'Sent' : 'Not sent'}
+                  {r.date
+                    ? <span title={r.raw}>{' · ' + r.date.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) + ' (' + timeAgo(r.date) + ')'}</span>
+                    : r.raw ? ' · ' + r.raw : ''}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  )
+}
+
+// Easy-PV component types, in the order an installer reads a design. Brand "groups" are left out.
+const COMPONENT_TYPES = [
+  ['panels', 'Panels'], ['inverters', 'Inverters'], ['batteries', 'Batteries'], ['optimisers', 'Optimisers'],
+  ['ACisolators', 'AC isolators'], ['DCisolators', 'DC isolators'], ['meters', 'Meters'], ['extras', 'Extras'],
+]
+const typeLabel = (type) => COMPONENT_TYPES.find(([t]) => t === type)?.[1] || labelFor(type)
+const typeRank = (type) => { const i = COMPONENT_TYPES.findIndex(([t]) => t === type); return i < 0 ? COMPONENT_TYPES.length : i }
+
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']
+const facing = (deg) => (Number.isFinite(deg) ? Math.round(deg) + '° ' + COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8] : '--')
+
+/** Panel wattage from a name like "Aiko Neostar 485W". */
+const wattsOf = (name) => Number(String(name || '').match(/(\d{3})\s?W\b/i)?.[1]) || 0
+
+/** The design in plain terms: a summary, the equipment, the bill of materials and the roofs. */
+function SystemDesign({ data, className = '' }) {
+  const components = data?.projectComponents && typeof data.projectComponents === 'object' ? Object.values(data.projectComponents) : []
+  const bom = data?.billOfMaterials && typeof data.billOfMaterials === 'object' ? data.billOfMaterials : {}
+  const roofs = Array.isArray(data?.projectRoofs) ? data.projectRoofs : []
+  const bomGroups = Object.entries(bom).filter(([, items]) => Array.isArray(items) && items.length)
+  if (!components.length && !bomGroups.length && !roofs.length) return null
+
+  // Quantities come from the bill of materials, matched to components by uuid.
+  const qtyByUuid = {}
+  for (const [, items] of bomGroups) for (const item of items) if (item?.uuid) qtyByUuid[item.uuid] = (qtyByUuid[item.uuid] || 0) + (Number(item.qty) || 0)
+
+  const equipment = components
+    .filter((c) => c && !/Groups$/.test(c.componentType || ''))
+    .sort((a, b) => typeRank(a.componentType) - typeRank(b.componentType))
+  const byType = []
+  for (const c of equipment) {
+    const last = byType[byType.length - 1]
+    if (last && last.type === c.componentType) last.items.push(c)
+    else byType.push({ type: c.componentType, items: [c] })
+  }
+
+  const panelItems = bom.panels || []
+  const panelCount = panelItems.reduce((n, p) => n + (Number(p.qty) || 0), 0)
+  const kwp = panelItems.reduce((n, p) => n + (Number(p.qty) || 0) * wattsOf(p.name), 0) / 1000
+  const inverter = (bom.inverters || [])[0]?.name || equipment.find((c) => c.componentType === 'inverters')?.name
+  const panelUuids = new Set(components.filter((c) => c?.componentType === 'panels').map((c) => c.uuid).filter(Boolean))
+
+  const stats = [
+    ['Panels', panelCount || '--'],
+    ['System size', kwp ? kwp.toFixed(2) + ' kWp' : '--'],
+    ['Inverter', inverter || '--'],
+    ['Roofs', roofs.length || '--'],
+  ]
+
+  return (
+    <Card className={className} title="System design" subtitle="The PV design from Easy-PV">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {stats.map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-slate-50 px-3 py-2.5 min-w-0">
+            <p className="text-xs text-slate-400">{label}</p>
+            <p className="text-sm font-semibold text-slate-900 mt-0.5 break-words">{value}</p>
           </div>
-        )
-      })}
-      {data && <RawJson data={data} label="File list from Easy-PV" />}
+        ))}
+      </div>
+
+      {byType.length > 0 && (
+        <section className="mt-6">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-slate-400 mb-2">Equipment</h3>
+          <div className="space-y-4">
+            {byType.map(({ type, items }) => (
+              <div key={type}>
+                <p className="text-sm font-medium text-slate-700 mb-1">{typeLabel(type)}</p>
+                <ul className="divide-y divide-slate-100 rounded-lg border border-slate-100">
+                  {items.map((c, i) => {
+                    const ena = first(c.identifiers?.enaRef, c.enaRef)
+                    const refs = [
+                      c.identifiers?.manufacturerPartNumber && 'Part ' + c.identifiers.manufacturerPartNumber,
+                      ena && 'ENA ' + ena,
+                    ].filter(Boolean)
+                    const qty = c.uuid && qtyByUuid[c.uuid]
+                    return (
+                      <li key={c.uuid || i} className="flex items-start justify-between gap-3 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="text-sm text-slate-900 break-words">{c.name || '--'}</p>
+                          {c.description && <p className="text-xs text-slate-400 mt-0.5 line-clamp-2" title={c.description}>{c.description}</p>}
+                          {refs.length > 0 && <p className="text-xs text-slate-500 mt-1 font-mono">{refs.join(' · ')}</p>}
+                        </div>
+                        {qty ? <span className="text-sm font-medium text-slate-700 shrink-0">× {qty}</span> : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {bomGroups.length > 0 && (
+        <section className="mt-6">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-slate-400 mb-2">Bill of materials</h3>
+          <div className="grid gap-4 md:grid-cols-2">
+            {bomGroups.map(([group, items]) => (
+              <div key={group} className="rounded-lg border border-slate-100 min-w-0">
+                <p className="px-3 py-2 text-sm font-medium text-slate-700 border-b border-slate-100 bg-slate-50 rounded-t-lg">{labelFor(group)}</p>
+                <table className="w-full text-sm">
+                  <tbody className="divide-y divide-slate-100">
+                    {items.map((item, i) => (
+                      <tr key={i}>
+                        <td className="px-3 py-1.5 text-slate-700 break-words">{item.name || '--'}</td>
+                        <td className="px-3 py-1.5 text-right font-medium text-slate-900 whitespace-nowrap w-16">{item.qty ?? '--'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {roofs.length > 0 && (
+        <section className="mt-6">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-slate-400 mb-2">Roofs</h3>
+          <div className="overflow-x-auto rounded-lg border border-slate-100">
+            <table className="w-full text-sm">
+              <thead className="bg-slate-50 text-xs text-slate-500">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Roof</th>
+                  <th className="px-3 py-2 text-left font-medium">Facing</th>
+                  <th className="px-3 py-2 text-left font-medium">Pitch</th>
+                  <th className="px-3 py-2 text-left font-medium">Mounting</th>
+                  <th className="px-3 py-2 text-right font-medium">Panels</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {roofs.map((r, i) => {
+                  const panels = (r.billOfMaterials || []).filter((b) => panelUuids.has(b.uuid)).reduce((n, b) => n + (Number(b.qty) || 0), 0)
+                  return (
+                    <tr key={i}>
+                      <td className="px-3 py-2 text-slate-900">{r.label || 'Roof ' + (i + 1)}</td>
+                      <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{facing(r.orientation)}</td>
+                      <td className="px-3 py-2 text-slate-700 whitespace-nowrap">{Number.isFinite(r.pitch) ? Math.round(r.pitch) + '°' : '--'}</td>
+                      <td className="px-3 py-2 text-slate-700">{r.mountingType ? labelFor(r.mountingType) : '--'}</td>
+                      <td className="px-3 py-2 text-right font-medium text-slate-900">{panels || '--'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
     </Card>
   )
 }
@@ -603,35 +757,6 @@ function ProposalCard({ projectId, projectData }) {
   )
 }
 
-function EasyPvFile({ type, id, category, name }) {
-  const path = filePath(type, id, category, name)
-  // Images in the "images" category are often referenced without an extension.
-  const isImage = IMAGE_FILE.test(name) || (/image/i.test(category) && !/\.\w{2,4}$/.test(name))
-  const [url, setUrl] = useState(null)
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    if (!isImage) return undefined
-    let objectUrl = null
-    let cancelled = false
-    api.blob(path)
-      .then((blob) => { if (!cancelled) { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl) } })
-      .catch(() => { if (!cancelled) setFailed(true) })
-    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl) }
-  }, [path, isImage])
-
-  const download = () => downloadEasyPvFile(type, id, category, name).catch(() => setFailed(true))
-
-  return (
-    <button type="button" onClick={download} className="text-left rounded-xl border border-slate-100 overflow-hidden hover:border-brand-200" title={'Download ' + name}>
-      <div className="aspect-square bg-slate-50 grid place-items-center text-xs text-slate-400">
-        {url ? <img src={url} alt={name} className="w-full h-full object-cover" /> : failed ? 'Unavailable' : isImage ? 'Loading...' : 'File'}
-      </div>
-      <p className="px-2 py-1.5 text-xs text-slate-600 truncate">{name}</p>
-    </button>
-  )
-}
-
 // --- Leads -----------------------------------------------------------------
 
 function LeadsTab() {
@@ -639,7 +764,6 @@ function LeadsTab() {
   const [from, setFrom] = useState(daysAgo(30))
   const [search, setSearch] = useState('')
   const [rows, setRows] = useState(null)
-  const [raw, setRaw] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -651,7 +775,6 @@ function LeadsTab() {
     setError('')
     try {
       const data = await api.post('/easy-pv/leads/fetch', { furthestDate: from })
-      setRaw(data)
       setRows(listFrom(data, ['leads', 'items', 'data', 'results']).map(leadRow))
     } catch (err) { setError(err.message); setRows([]) }
     finally { setBusy(false) }
@@ -714,7 +837,6 @@ function LeadsTab() {
           />
         )}
       </Card>
-      {raw && <RawJson data={raw} />}
 
       <NewLeadModal open={creating} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); load() }} />
       <UpdateLeadModal lead={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />

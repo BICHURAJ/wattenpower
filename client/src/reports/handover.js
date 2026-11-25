@@ -71,7 +71,63 @@ async function photoData(id) {
   }
 }
 
-export async function exportHandoverPdf({ install, handover, photos = [], preparedBy }) {
+const DECLARATION = 'The installation has been commissioned and tested, the customer has been shown how to operate and safely isolate the system, and the documents listed in this pack have been handed over.'
+
+/** The most photos a pack can hold (keeps the PDF a sensible size). */
+export const MAX_PACK_PHOTOS = 12
+
+/**
+ * What goes into the pack, worked out from the job and its handover record.
+ * The "Edit pack" screen starts from this and passes its edited copy to
+ * exportHandoverPdf. The checklist answers aren't edited here (they're the
+ * record), and the pack stays marked DRAFT until the handover is completed.
+ */
+export function handoverPackDefaults({ install, handover, photos = [], preparedBy }) {
+  const client = install.client || {}
+  const design = install.design || {}
+  const products = normaliseProducts(install.products)
+  const answers = handover.answers || {}
+  const completed = Boolean(handover.completedAt)
+  const kWp = kWpOf(design)
+  const facts = [
+    ['System', products.map(productLabel).join(', ')],
+    products.includes('solar') && ['Solar PV', [kWp && kWp + ' kWp', design.panelCount && design.panelCount + ' × ' + [design.panelMake, design.panelModel].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '--'],
+    products.includes('solar') && design.estimatedAnnualKwh && ['MCS estimate', Number(design.estimatedAnnualKwh).toLocaleString('en-GB') + ' kWh / year'],
+    (products.includes('solar') || products.includes('battery')) && ['Inverter', [design.inverterMake, design.inverterModel].filter(Boolean).join(' ') || '--'],
+    products.includes('battery') && ['Battery', [design.batteryMake, design.batteryModel, design.batteryKwh && design.batteryKwh + ' kWh'].filter(Boolean).join(' ') || '--'],
+    products.includes('ev') && ['EV charger', answers.evCharger || install.chargerModel || '--'],
+    ['Installed', install.installDate ? shortDate(install.installDate) : '--'],
+    ['Engineer', install.engineer?.name || install.engineerName || '--'],
+    ['Handed over', completed ? shortDate(handover.completedAt) : 'Not yet'],
+  ].filter(Boolean).map(([label, value]) => ({ label, value: String(value) }))
+
+  return {
+    customer: {
+      name: client.name || '',
+      address: [install.address || client.address, install.postcode || client.postcode].filter(Boolean).join(', '),
+      phone: client.phone || '',
+      email: client.email || '',
+    },
+    facts,
+    sections: Object.fromEntries(handoverSectionsFor(products).map((s) => [s.key, true])),
+    guidance: Object.fromEntries(products.filter((k) => GUIDANCE[k]).map((k) => [k, {
+      include: true, title: GUIDANCE[k].title, isolate: GUIDANCE[k].isolate, care: GUIDANCE[k].care.join('\n'),
+    }])),
+    contactLine: 'Have your electrical installation inspected and tested periodically, as advised on your Electrical Installation Certificate. For help, contact ' +
+      [COMPANY.name, COMPANY.phone, COMPANY.email, COMPANY.website].filter(Boolean).join(', ') + '.',
+    notes: '',
+    photos: photos.slice(0, 8).map((p) => ({ id: p.id, caption: p.caption || '', createdAt: p.createdAt })),
+    declaration: DECLARATION,
+    engineerName: completed ? handover.completedBy || '' : '',
+    customerSignName: answers.customerName || '',
+    signDate: completed ? shortDate(handover.completedAt) : '',
+    preparedBy: preparedBy || COMPANY.name,
+  }
+}
+
+/** `pack` is the edited content from the "Edit pack" screen; without it the defaults are used. */
+export async function exportHandoverPdf({ install, handover, photos = [], preparedBy, pack: edited }) {
+  const pack = edited || handoverPackDefaults({ install, handover, photos, preparedBy })
   const [{ jsPDF }, { default: autoTable }, logo] = await Promise.all([import('jspdf'), import('jspdf-autotable'), loadLogo()])
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
   const W = doc.internal.pageSize.getWidth()
@@ -79,13 +135,12 @@ export async function exportHandoverPdf({ install, handover, photos = [], prepar
   const M = 40
   const CW = W - M * 2
 
-  const client = install.client || {}
-  const design = install.design || {}
+  const client = pack.customer
   const products = normaliseProducts(install.products)
   const answers = handover.answers || {}
   const progress = handoverProgressOf(products, answers)
   const completed = Boolean(handover.completedAt)
-  const shown = photos.slice(0, 8)
+  const shown = pack.photos.slice(0, MAX_PACK_PHOTOS)
   const images = new Map(await Promise.all(shown.map(async (p) => [p.id, await photoData(p.id)])))
 
   const text = (str, x, y, { size = 9.5, bold = false, colour = BODY, align = 'left' } = {}) => {
@@ -114,25 +169,13 @@ export async function exportHandoverPdf({ install, handover, photos = [], prepar
   text((install.installNo || '') + (completed ? '' : '  ·  DRAFT'), W - M, 56, { size: 10.5, bold: !completed, colour: completed ? INK : RED, align: 'right' })
   y = headerBottom + 30
 
-  const address = [install.address || client.address, install.postcode || client.postcode].filter(Boolean).join(', ')
   const half = (CW - 20) / 2
   text('PREPARED FOR', M, y, { size: 7.5, bold: true, colour: MUTED })
   text('YOUR INSTALLATION', M + half + 20, y, { size: 7.5, bold: true, colour: MUTED })
   text(client.name || '--', M, y + 17, { size: 12, bold: true, colour: INK })
-  const ly = wrap([address, client.phone, client.email].filter(Boolean).join('\n'), M, y + 33, half)
+  const ly = wrap([client.address, client.phone, client.email].filter(Boolean).join('\n'), M, y + 33, half)
 
-  const kWp = kWpOf(design)
-  const facts = [
-    ['System', products.map(productLabel).join(', ')],
-    products.includes('solar') && ['Solar PV', [kWp && kWp + ' kWp', design.panelCount && design.panelCount + ' × ' + [design.panelMake, design.panelModel].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || '--'],
-    products.includes('solar') && design.estimatedAnnualKwh && ['MCS estimate', Number(design.estimatedAnnualKwh).toLocaleString('en-GB') + ' kWh / year'],
-    (products.includes('solar') || products.includes('battery')) && ['Inverter', [design.inverterMake, design.inverterModel].filter(Boolean).join(' ') || '--'],
-    products.includes('battery') && ['Battery', [design.batteryMake, design.batteryModel, design.batteryKwh && design.batteryKwh + ' kWh'].filter(Boolean).join(' ') || '--'],
-    products.includes('ev') && ['EV charger', answers.evCharger || install.chargerModel || '--'],
-    ['Installed', install.installDate ? shortDate(install.installDate) : '--'],
-    ['Engineer', install.engineer?.name || install.engineerName || '--'],
-    ['Handed over', completed ? shortDate(handover.completedAt) : 'Not yet'],
-  ].filter(Boolean)
+  const facts = pack.facts.filter((f) => f.label || f.value).map((f) => [f.label, f.value || '--'])
   let ry = y + 17
   facts.forEach(([k, v]) => {
     text(k, M + half + 20, ry, { size: 8.8, colour: MUTED })
@@ -150,7 +193,7 @@ export async function exportHandoverPdf({ install, handover, photos = [], prepar
   }
 
   // --- Checklist sections -------------------------------------------------------------
-  for (const section of handoverSectionsFor(products)) {
+  for (const section of handoverSectionsFor(products).filter((s) => pack.sections[s.key] !== false)) {
     heading(section.title, section.reference)
     autoTable(doc, {
       startY: y,
@@ -175,26 +218,33 @@ export async function exportHandoverPdf({ install, handover, photos = [], prepar
     y = doc.lastAutoTable.finalY + 18
   }
 
+  // --- Additional notes --------------------------------------------------------------------
+  if (pack.notes.trim()) {
+    heading('Additional notes')
+    y = wrap(pack.notes.trim(), M, y + 4, CW, { size: 9 }) + 14
+  }
+
   // --- Using the system safely ------------------------------------------------------------
-  heading('Using your system safely', 'Keep this pack with your electrical certificates')
-  for (const key of products) {
-    const g = GUIDANCE[key]
-    if (!g) continue
+  const guides = products.map((key) => pack.guidance[key]).filter((g) => g?.include)
+  if (guides.length || pack.contactLine.trim()) heading('Using your system safely', 'Keep this pack with your electrical certificates')
+  for (const g of guides) {
     doc.setFont('helvetica', 'bold').setFontSize(8.8)
-    const isoLines = doc.splitTextToSize(g.isolate, CW - 36)
+    const isoLines = g.isolate.trim() ? doc.splitTextToSize(g.isolate.trim(), CW - 36) : []
     doc.setFont('helvetica', 'normal').setFontSize(8.8)
-    const careLines = g.care.flatMap((c) => doc.splitTextToSize('•  ' + c, CW - 28))
-    const h = 34 + isoLines.length * 12.3 + 18 + careLines.length * 12.3 + 8
+    const careLines = g.care.split('\n').map((c) => c.trim()).filter(Boolean).flatMap((c) => doc.splitTextToSize('•  ' + c, CW - 28))
+    const isoH = isoLines.length ? isoLines.length * 12.3 + 18 : 0
+    const h = 34 + isoH + careLines.length * 12.3 + 8
     room(h + 10)
     doc.setFillColor(...SOFT).roundedRect(M, y, CW, h, 6, 6, 'F')
-    text(g.title, M + 14, y + 18, { size: 10.5, bold: true, colour: INK })
-    doc.setFillColor(...AMBER_SOFT).roundedRect(M + 10, y + 26, CW - 20, isoLines.length * 12.3 + 10, 4, 4, 'F')
-    doc.setFont('helvetica', 'bold').setFontSize(8.8).setTextColor(...AMBER).text(isoLines, M + 14, y + 38, { lineHeightFactor: 1.4 })
-    doc.setFont('helvetica', 'normal').setFontSize(8.8).setTextColor(...BODY).text(careLines, M + 14, y + 34 + isoLines.length * 12.3 + 18, { lineHeightFactor: 1.4 })
+    text(g.title || 'Your system', M + 14, y + 18, { size: 10.5, bold: true, colour: INK })
+    if (isoLines.length) {
+      doc.setFillColor(...AMBER_SOFT).roundedRect(M + 10, y + 26, CW - 20, isoLines.length * 12.3 + 10, 4, 4, 'F')
+      doc.setFont('helvetica', 'bold').setFontSize(8.8).setTextColor(...AMBER).text(isoLines, M + 14, y + 38, { lineHeightFactor: 1.4 })
+    }
+    doc.setFont('helvetica', 'normal').setFontSize(8.8).setTextColor(...BODY).text(careLines, M + 14, y + 34 + isoH, { lineHeightFactor: 1.4 })
     y += h + 10
   }
-  y = wrap('Have your electrical installation inspected and tested periodically, as advised on your Electrical Installation Certificate. For help, contact ' +
-    [COMPANY.name, COMPANY.phone, COMPANY.email, COMPANY.website].filter(Boolean).join(', ') + '.', M, y + 4, CW, { size: 8.5, colour: MUTED }) + 10
+  if (pack.contactLine.trim()) y = wrap(pack.contactLine.trim(), M, y + 4, CW, { size: 8.5, colour: MUTED }) + 10
 
   // --- Completion photos ---------------------------------------------------------------------
   if (shown.length) {
@@ -220,7 +270,7 @@ export async function exportHandoverPdf({ install, handover, photos = [], prepar
   y += 6
   doc.setFillColor(248, 250, 252).roundedRect(M, y, CW, 132, 6, 6, 'F')
   text('Handover declaration', M + 14, y + 20, { size: 10.5, bold: true, colour: INK })
-  wrap('The installation has been commissioned and tested, the customer has been shown how to operate and safely isolate the system, and the documents listed in this pack have been handed over.', M + 14, y + 34, CW - 28, { size: 8.3, colour: MUTED })
+  wrap(pack.declaration.trim() || DECLARATION, M + 14, y + 34, CW - 28, { size: 8.3, colour: MUTED })
   const sw = (CW - 28 - 20) / 2
   const sign = (label, name, date, x, yy) => {
     doc.setDrawColor(...INK).setLineWidth(0.6).line(x, yy, x + sw, yy)
@@ -228,9 +278,9 @@ export async function exportHandoverPdf({ install, handover, photos = [], prepar
     if (name) text(name, x, yy - 5, { size: 9, colour: INK })
     if (date) text(date, x + sw, yy - 5, { size: 9, colour: INK, align: 'right' })
   }
-  sign('Engineer (name, signature, date)', completed ? handover.completedBy : '', completed ? shortDate(handover.completedAt) : '', M + 14, y + 90)
-  sign('Customer (name, signature, date)', answers.customerName || '', completed ? shortDate(handover.completedAt) : '', M + 14 + sw + 20, y + 90)
-  text('Prepared by ' + (preparedBy || COMPANY.name), M + 14, y + 122, { size: 7.5, colour: MUTED })
+  sign('Engineer (name, signature, date)', pack.engineerName, pack.signDate, M + 14, y + 90)
+  sign('Customer (name, signature, date)', pack.customerSignName, pack.signDate, M + 14 + sw + 20, y + 90)
+  text('Prepared by ' + (pack.preparedBy || COMPANY.name), M + 14, y + 122, { size: 7.5, colour: MUTED })
 
   // --- Footer -------------------------------------------------------------------------------
   const total = doc.getNumberOfPages()

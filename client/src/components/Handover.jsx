@@ -4,6 +4,8 @@ import { useAuth } from '../auth'
 import { Banner } from './ui'
 import { normaliseProducts, handoverSectionsFor, handoverProgressOf } from '../processes'
 import { SurveyItem } from '../pages/SiteSurvey'
+import { exportHandoverPdf, handoverPackDefaults } from '../reports/handover'
+import HandoverPackEditor from './HandoverPackEditor'
 
 // The job's handover (Installation > Handover tab): commissioning results,
 // certificates, notifications and what the customer was given, to the IET
@@ -61,16 +63,37 @@ export default function HandoverPanel({ install, onChanged }) {
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
+  const completionPhotos = () => (can('photos')
+    ? api.get('/photos?installation=' + install._id + '&stage=completion').then((r) => r.items).catch(() => [])
+    : Promise.resolve([]))
+
   const downloadPack = async () => {
     setBusy(true)
     setError('')
     try {
       await flush()
-      const [{ exportHandoverPdf }, photos] = await Promise.all([
-        import('../reports/handover'),
-        can('photos') ? api.get('/photos?installation=' + install._id + '&stage=completion').then((r) => r.items).catch(() => []) : [],
-      ])
-      await exportHandoverPdf({ install, handover: { ...record, answers }, photos, preparedBy: user?.name })
+      await exportHandoverPdf({ install, handover: { ...record, answers }, photos: await completionPhotos(), preparedBy: user?.name })
+    } catch (err) { setError('Could not create the handover pack: ' + err.message) } finally { setBusy(false) }
+  }
+
+  // "Edit pack": the pack's content, edited before downloading. Kept while
+  // this tab is open, so it can be reopened and downloaded again.
+  const [editor, setEditor] = useState({ open: false, pack: null, photos: [] })
+  const defaultsFor = (photos) => handoverPackDefaults({ install, handover: { ...record, answers }, photos, preparedBy: user?.name })
+  const openEditor = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await flush()
+      const photos = editor.pack ? editor.photos : await completionPhotos()
+      setEditor({ open: true, pack: editor.pack || defaultsFor(photos), photos })
+    } catch (err) { setError(err.message) } finally { setBusy(false) }
+  }
+  const downloadEdited = async () => {
+    setBusy(true)
+    try {
+      await exportHandoverPdf({ install, handover: { ...record, answers }, pack: editor.pack })
+      setEditor((e) => ({ ...e, open: false }))
     } catch (err) { setError('Could not create the handover pack: ' + err.message) } finally { setBusy(false) }
   }
 
@@ -85,6 +108,18 @@ export default function HandoverPanel({ install, onChanged }) {
     <div className="space-y-4 py-2">
       <Banner onDismiss={() => setError('')}>{error}</Banner>
       <Banner kind="success" onDismiss={() => setNotice('')}>{notice}</Banner>
+      <HandoverPackEditor
+        open={editor.open}
+        pack={editor.pack}
+        setPack={(pack) => setEditor((e) => ({ ...e, pack }))}
+        products={products}
+        photos={editor.photos}
+        completed={locked}
+        busy={busy}
+        onReset={() => setEditor((e) => ({ ...e, pack: defaultsFor(e.photos) }))}
+        onDownload={downloadEdited}
+        onClose={() => setEditor((e) => ({ ...e, open: false }))}
+      />
 
       <div className="rounded-xl bg-slate-50 p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -100,6 +135,9 @@ export default function HandoverPanel({ install, onChanged }) {
           <span className="text-xs text-slate-500 w-16 text-right">{saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : ''}</span>
           <button type="button" className="btn-secondary" disabled={busy} onClick={downloadPack}>
             {busy ? 'Working...' : locked ? 'Download handover pack' : 'Download draft pack'}
+          </button>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={openEditor} title="Change what goes into the pack before downloading it">
+            Edit pack
           </button>
           {canRecord && !locked && (
             <button type="button" className="btn-primary" disabled={busy || blockers > 0 || !record.ready || install.status === 'On Hold'} onClick={complete}
