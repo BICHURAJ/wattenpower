@@ -32,6 +32,8 @@ const InstallationSchema = new mongoose.Schema({
   client: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', required: true },
   site: String,
   quotation: { type: mongoose.Schema.Types.ObjectId, ref: 'Quotation' },
+  // The Easy-PV design project for this job (Sales > Easy-PV Designs), by its Easy-PV ID.
+  easyPvProjectId: { type: String, trim: true, maxlength: 40, index: true },
   installDate: Date,
   status: {
     type: String,

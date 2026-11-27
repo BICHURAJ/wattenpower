@@ -239,7 +239,7 @@ router.get('/:id', async (req, res, next) => {
 router.use('/', crudRouter(Installation, {
   // Every word must match the job, its client, engineer, quote or products (installationSearch.js).
   search: installationSearch,
-  filterFields: ['status', 'products', 'dno.status'], // ?products=solar  ?dno.status=Awaiting approval
+  filterFields: ['status', 'products', 'dno.status', 'easyPvProjectId'], // ?products=solar  ?dno.status=Awaiting approval
   populate: POPULATE,
   defaultSort: '-installDate',
   // Jobs of Inactive clients are hidden, unless a client is asked for by ?client=.

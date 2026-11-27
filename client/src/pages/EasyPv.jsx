@@ -44,6 +44,27 @@ function projectRow(p) {
   }
 }
 
+/** Easy-PV projects created in the last `days` days, as list rows (newest first). */
+export async function recentEasyPvProjects(days = 730) {
+  const data = await api.post('/easy-pv/projects/list', { start: daysAgo(days), end: inputDate(new Date(Date.now() + 86400000)) })
+  return listFrom(data).map(projectRow).filter((r) => r._id)
+    .sort((a, b) => (Date.parse(b.created) || 0) - (Date.parse(a.created) || 0))
+}
+
+/** How well an Easy-PV project row matches a client: 0 = not at all. Postcode or email beats name. */
+export function clientMatch(row, client) {
+  if (!client) return 0
+  const squash = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  const hay = squash([row.name, row.customer, row.address].join(' '))
+  let score = 0
+  const postcodes = [client.postcode, ...(client.sites || []).map((s) => s.postcode)].map(squash).filter(Boolean)
+  if (postcodes.some((pc) => hay.includes(pc))) score += 2
+  const words = String(client.name || client.contactPerson || '').toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1)
+  if (words.length && words.every((w) => hay.includes(w))) score += 2
+  else if (words.some((w) => w.length > 2 && hay.includes(w))) score += 1
+  return score
+}
+
 function leadRow(l) {
   return {
     _id: String(first(l.leadId, l.id, l.lead_id, '')),
@@ -339,6 +360,7 @@ export function EasyPvProject() {
           </dl>
         </Card>
         <div className="space-y-4 min-w-0">
+          <LinkedInstallations projectId={id} />
           <ProposalCard projectId={id} projectData={projectData} />
         </div>
       </div>
@@ -352,6 +374,89 @@ export function EasyPvProject() {
         onSaved={() => { setEditing(false); setNotice('Project updated in Easy-PV.'); reload() }}
       />
     </>
+  )
+}
+
+/** The installation jobs linked to this Easy-PV project (Installation.easyPvProjectId), with link / unlink. */
+function LinkedInstallations({ projectId }) {
+  const { can } = useAuth()
+  const canRead = can('installations')
+  const canLink = can('installations', 'update')
+  const linked = useFetch(canRead ? '/installations' + qs({ easyPvProjectId: projectId, limit: 50 }) : null)
+  const [query, setQuery] = useState('')
+  const [matches, setMatches] = useState([])
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+
+  // Search jobs to link as the user types.
+  useEffect(() => {
+    const q = query.trim()
+    if (!q) { setMatches([]); return undefined }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      api.get('/installations' + qs({ q, limit: 8 }))
+        .then((r) => { if (!cancelled) setMatches(r.items || []) })
+        .catch((err) => { if (!cancelled) setError(err.message) })
+    }, 250)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [query])
+
+  if (!canRead) return null
+  const items = linked.data?.items || []
+
+  const setLink = async (job, value) => {
+    if (value && job.easyPvProjectId && job.easyPvProjectId !== projectId &&
+        !window.confirm(job.installNo + ' is linked to Easy-PV project ' + job.easyPvProjectId + '. Link it to this project instead?')) return
+    if (!value && !window.confirm('Unlink ' + job.installNo + ' from this Easy-PV project?')) return
+    setBusy(job._id)
+    setError('')
+    try {
+      await api.put('/installations/' + job._id, { easyPvProjectId: value })
+      setQuery('')
+      linked.reload()
+    } catch (err) { setError(err.message) } finally { setBusy('') }
+  }
+
+  return (
+    <Card title="Linked installations" subtitle={items.length ? items.length + ' job' + (items.length === 1 ? '' : 's') + ' use this design' : 'Jobs in Operations that use this design'}>
+      <Banner onDismiss={() => setError('')}>{error || linked.error}</Banner>
+      {linked.loading && !linked.data ? <p className="text-sm text-slate-400">Loading...</p> : !items.length ? (
+        <p className="text-sm text-slate-500">No installation is linked to this project yet.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {items.map((job) => (
+            <li key={job._id} className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0">
+                <Link to={'/installations/' + job._id} className="text-sm font-medium text-brand-600 hover:underline">{job.installNo}</Link>
+                <p className="text-xs text-slate-500 truncate">{[job.client?.name, job.installDate && shortDate(job.installDate)].filter(Boolean).join(' · ')}</p>
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <Badge>{job.status}</Badge>
+                {canLink && <button className="text-red-600 text-sm hover:underline" disabled={busy === job._id} onClick={() => setLink(job, '')}>Unlink</button>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canLink && (
+        <div className="mt-3">
+          <SearchInput value={query} onChange={setQuery} placeholder="Link a job: search by job no, client or postcode" />
+          {matches.filter((m) => m.easyPvProjectId !== projectId).length > 0 && (
+            <ul className="mt-1 rounded-lg border border-slate-200 divide-y divide-slate-100">
+              {matches.filter((m) => m.easyPvProjectId !== projectId).map((job) => (
+                <li key={job._id} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm text-slate-800">{job.installNo} <span className="text-slate-500">· {job.client?.name}</span></p>
+                    {job.easyPvProjectId && <p className="text-xs text-amber-700">Linked to project {job.easyPvProjectId}</p>}
+                  </div>
+                  <button className="btn-secondary text-sm" disabled={busy === job._id} onClick={() => setLink(job, projectId)}>Link</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -458,8 +563,84 @@ const facing = (deg) => (Number.isFinite(deg) ? Math.round(deg) + '° ' + COMPAS
 /** Panel wattage from a name like "Aiko Neostar 485W". */
 const wattsOf = (name) => Number(String(name || '').match(/(\d{3})\s?W\b/i)?.[1]) || 0
 
+/** "Aiko Neostar 485W" -> ["Aiko", "Neostar 485W"], unless Easy-PV names the maker. */
+function makeAndModel(c) {
+  const name = String(c?.name || '').trim()
+  const maker = first(c?.manufacturer, c?.brand, c?.make, c?.identifiers?.manufacturer)
+  if (maker) {
+    const rest = name.toLowerCase().startsWith(String(maker).toLowerCase()) ? name.slice(String(maker).length).trim() : name
+    return [String(maker), rest || name]
+  }
+  const [make, ...model] = name.split(/\s+/)
+  return [make || '', model.join(' ')]
+}
+
+const numberIn = (text, unit) => Number(String(text || '').match(new RegExp('(\\d+(?:\\.\\d+)?)\\s?' + unit + '\\b', 'i'))?.[1]) || undefined
+
+/** Easy-PV mounting types -> the app's mounting options. */
+function mountingOf(type) {
+  const t = String(type || '').toLowerCase().replace(/[^a-z]/g, '')
+  if (!t) return undefined
+  if (t.includes('inroof') || t.includes('integrated')) return 'In-roof'
+  if (t.includes('flat')) return 'Flat roof'
+  if (t.includes('ground')) return 'Ground'
+  return 'On-roof'
+}
+
+/**
+ * An Easy-PV project (GET /easy-pv/projects/:id) as installation design fields
+ * (Installation.design): main panel, count and watts, inverter, battery, and the
+ * facing / pitch / mounting of the roof with the most panels. Only what was found.
+ */
+export function easyPvDesign(data) {
+  const components = data?.projectComponents && typeof data.projectComponents === 'object' ? Object.values(data.projectComponents).filter(Boolean) : []
+  const bom = data?.billOfMaterials && typeof data.billOfMaterials === 'object' ? data.billOfMaterials : {}
+  const roofs = Array.isArray(data?.projectRoofs) ? data.projectRoofs : []
+  const byUuid = Object.fromEntries(components.filter((c) => c.uuid).map((c) => [c.uuid, c]))
+  const ofType = (type) => components.filter((c) => c.componentType === type)
+  const biggest = (items) => [...(Array.isArray(items) ? items : [])].sort((a, b) => (Number(b.qty) || 0) - (Number(a.qty) || 0))[0]
+  const out = {}
+
+  const panelBom = Array.isArray(bom.panels) ? bom.panels : []
+  const panelItem = biggest(panelBom)
+  const panel = (panelItem && (byUuid[panelItem.uuid] || panelItem)) || ofType('panels')[0]
+  if (panel) {
+    ;[out.panelMake, out.panelModel] = makeAndModel(panel.name ? panel : panelItem)
+    out.panelWatts = Number(first(panel.power, panel.watts, panel.wattage)) || wattsOf(panel.name || panelItem?.name) || undefined
+    out.panelCount = panelBom.reduce((n, b) => n + (Number(b.qty) || 0), 0) || undefined
+  }
+  const inverterItem = biggest(bom.inverters)
+  const inverter = (inverterItem && (byUuid[inverterItem.uuid] || inverterItem)) || ofType('inverters')[0]
+  if (inverter) {
+    ;[out.inverterMake, out.inverterModel] = makeAndModel(inverter)
+    out.inverterKw = Number(first(inverter.ratedPowerKw, inverter.kw)) || numberIn(inverter.name, 'kW') || numberIn(inverter.description, 'kW')
+  }
+  const batteryItem = biggest(bom.batteries)
+  const battery = (batteryItem && (byUuid[batteryItem.uuid] || batteryItem)) || ofType('batteries')[0]
+  if (battery) {
+    ;[out.batteryMake, out.batteryModel] = makeAndModel(battery)
+    const each = Number(first(battery.capacityKwh, battery.kwh, battery.capacity)) || numberIn(battery.name, 'kWh') || numberIn(battery.description, 'kWh')
+    const qty = Number(batteryItem?.qty) || 1
+    out.batteryKwh = each ? Math.round(each * qty * 100) / 100 : undefined
+  }
+  if (roofs.length) {
+    const panelUuids = new Set(ofType('panels').map((c) => c.uuid).filter(Boolean))
+    const panelsOn = (r) => (r.billOfMaterials || []).filter((b) => panelUuids.has(b.uuid)).reduce((n, b) => n + (Number(b.qty) || 0), 0)
+    const roof = [...roofs].sort((a, b) => panelsOn(b) - panelsOn(a))[0]
+    const hasNumber = (v) => v !== null && v !== '' && v !== undefined && Number.isFinite(Number(v))
+    if (hasNumber(roof.orientation)) out.orientation = COMPASS[Math.round((((Number(roof.orientation) % 360) + 360) % 360) / 45) % 8]
+    if (hasNumber(roof.pitch)) out.pitch = Math.round(Number(roof.pitch))
+    out.mounting = mountingOf(roof.mountingType)
+    if (roofs.length > 1) {
+      out.notes = 'Easy-PV design has ' + roofs.length + ' roofs: ' + roofs.map((r, i) =>
+        (r.label || 'Roof ' + (i + 1)) + ' ' + facing(Number(r.orientation)) + ', ' + (hasNumber(r.pitch) ? Math.round(r.pitch) + '°' : '?') + ', ' + panelsOn(r) + ' panels').join('; ')
+    }
+  }
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined && v !== null && v !== ''))
+}
+
 /** The design in plain terms: a summary, the equipment, the bill of materials and the roofs. */
-function SystemDesign({ data, className = '' }) {
+export function SystemDesign({ data, className = '', subtitle = 'The PV design from Easy-PV', action }) {
   const components = data?.projectComponents && typeof data.projectComponents === 'object' ? Object.values(data.projectComponents) : []
   const bom = data?.billOfMaterials && typeof data.billOfMaterials === 'object' ? data.billOfMaterials : {}
   const roofs = Array.isArray(data?.projectRoofs) ? data.projectRoofs : []
@@ -494,7 +675,7 @@ function SystemDesign({ data, className = '' }) {
   ]
 
   return (
-    <Card className={className} title="System design" subtitle="The PV design from Easy-PV">
+    <Card className={className} title="System design" subtitle={subtitle} action={action}>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {stats.map(([label, value]) => (
           <div key={label} className="rounded-lg bg-slate-50 px-3 py-2.5 min-w-0">

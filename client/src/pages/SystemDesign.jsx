@@ -8,6 +8,7 @@ import {
 } from '../processes'
 import { proposalFigures, OCCUPANCY, ASSUMPTIONS } from '../solar/proposalCalc'
 import { approximateLocation } from '../components/LocationPicker'
+import { EasyPvDesignImport } from './Installations'
 
 // System Design: the engineers' workspace for designing solar PV and battery
 // systems to MCS rules. It lists the jobs that need a design and opens each one
@@ -80,6 +81,7 @@ export function SystemDesignEditor() {
   const canProgress = can('installationProgress', 'update')
   const { data: job, loading, reload } = useFetch('/installations/' + id)
   const [form, setForm] = useState(null)
+  const [projectId, setProjectId] = useState(null) // null = the job's own easyPvProjectId
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -89,6 +91,12 @@ export function SystemDesignEditor() {
 
   const products = normaliseProducts(job.products)
   const values = form || designForm(job.design)
+  const easyPvId = projectId ?? job.easyPvProjectId ?? ''
+  // Keep the job linked to the Easy-PV project its design came from.
+  const designUpdate = () => ({
+    design: designPayload(values),
+    ...(easyPvId.trim() !== (job.easyPvProjectId || '') ? { easyPvProjectId: easyPvId.trim() } : {}),
+  })
   const designed = Boolean(job.progress?.systemDesigned)
   // Steps go in order: the design waits for the steps before it (the survey),
   // and can't be reopened once a later step is done.
@@ -106,8 +114,9 @@ export function SystemDesignEditor() {
     setError('')
     setNotice('')
     try {
-      await api.put('/installations/' + id, { design: designPayload(values) })
+      await api.put('/installations/' + id, designUpdate())
       setForm(null)
+      setProjectId(null)
       setNotice('Design saved.')
       reload()
     } catch (err) { setError(err.message) } finally { setBusy(false) }
@@ -119,7 +128,7 @@ export function SystemDesignEditor() {
     setError('')
     setNotice('')
     try {
-      if (form) await api.put('/installations/' + id, { design: designPayload(values) })
+      if (form) await api.put('/installations/' + id, designUpdate())
       await api.put('/installations/' + id, { progress: { ...(job.progress || {}), systemDesigned: done } })
       setForm(null)
       setNotice(done ? 'Design marked complete.' : 'Design reopened.')
@@ -142,9 +151,15 @@ export function SystemDesignEditor() {
           {canDesign ? (
             <Card title="Design" subtitle="MCS MIS 3002 (solar) / MIS 3012 (battery)">
               <form onSubmit={save}>
+                <EasyPvDesignImport
+                  client={job.client}
+                  projectId={easyPvId}
+                  onProjectChange={setProjectId}
+                  onFill={(found) => setForm({ ...values, ...found, notes: values.notes || found.notes || '' })}
+                />
                 <DesignFields value={values} onChange={setForm} products={products} />
                 <div className="flex flex-wrap justify-end gap-2 mt-5">
-                  {form && <button type="button" className="btn-secondary" onClick={() => setForm(null)}>Discard changes</button>}
+                  {form && <button type="button" className="btn-secondary" onClick={() => { setForm(null); setProjectId(null) }}>Discard changes</button>}
                   <button className="btn-primary" disabled={busy || !form}>{busy ? 'Saving...' : 'Save Design'}</button>
                 </div>
               </form>

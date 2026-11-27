@@ -10,7 +10,7 @@ import Installation from './models/Installation.js'
 // the solar jobs in Leeds and "smith hold" finds Mr Smith's jobs that are on hold.
 
 const JOB_FIELDS = [
-  'installNo', 'site', 'address', 'postcode', 'location', 'status', 'supplyType',
+  'installNo', 'easyPvProjectId', 'site', 'address', 'postcode', 'location', 'status', 'supplyType',
   'chargerModel', 'notes', 'accessNotes', 'hold.reason',
   'design.panelMake', 'design.panelModel', 'design.inverterMake', 'design.inverterModel',
   'design.batteryMake', 'design.batteryModel', 'design.orientation', 'design.mounting',

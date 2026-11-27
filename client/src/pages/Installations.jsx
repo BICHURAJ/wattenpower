@@ -20,6 +20,7 @@ import HandoverPanel from '../components/Handover'
 import DnoPanel, { dnoSummary } from '../components/DnoPanel'
 import JobTasks from '../components/JobTasks'
 import JobNotes from '../components/JobNotes'
+import { recentEasyPvProjects, clientMatch, easyPvDesign, SystemDesign as EasyPvSystemDesign } from './EasyPv'
 
 const STATUSES = ['All', 'Scheduled', 'In Progress', 'Completed', 'On Hold', 'Cancelled']
 
@@ -313,7 +314,7 @@ export function InstallationsList() {
 const EDIT_STATUSES = STATUSES.filter((s) => s !== 'All')
 
 const emptyInstallation = () => ({
-  client: '', quotation: '', site: '', installDate: '', engineer: '', products: ['ev'],
+  client: '', quotation: '', easyPvProjectId: '', site: '', installDate: '', engineer: '', products: ['ev'],
   chargerModel: '', supplyType: 'Single Phase', location: '', accessNotes: '',
   address: '', postcode: '', coordinates: null, status: 'Scheduled',
 })
@@ -324,6 +325,7 @@ const installationForm = (install) => {
   return {
     client: install.client?._id || install.client || '',
     quotation: install.quotation?._id || install.quotation || '',
+    easyPvProjectId: install.easyPvProjectId || '',
     site: install.site || '',
     installDate: inputDate(install.installDate),
     engineer: install.engineer?._id || install.engineer || '',
@@ -337,6 +339,130 @@ const installationForm = (install) => {
     coordinates: (ownAddress ? install.coordinates : install.client?.location) || null,
     status: install.status || 'Scheduled',
   }
+}
+
+/**
+ * The Easy-PV project ID, typed in or found by searching Easy-PV: projects
+ * matching the job's client (name, postcode, sites) are listed first.
+ */
+function EasyPvProjectPicker({ value, onChange, client }) {
+  const { can } = useAuth()
+  const [open, setOpen] = useState(false)
+  const [projects, setProjects] = useState(null)
+  const [error, setError] = useState('')
+  const [search, setSearch] = useState('')
+
+  const find = async () => {
+    setOpen(true)
+    setSearch('')
+    if (projects) return
+    setError('')
+    try { setProjects(await recentEasyPvProjects()) } catch (err) { setError(err.message); setProjects([]) }
+  }
+
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean)
+  const scored = (projects || []).map((p) => ({ ...p, score: clientMatch(p, client) }))
+  const shown = words.length
+    ? scored.filter((p) => words.every((w) => [p._id, p.name, p.customer, p.address].join(' ').toLowerCase().includes(w)))
+    : scored.filter((p) => p.score > 0)
+  shown.sort((a, b) => b.score - a.score)
+
+  return (
+    <div>
+      <div className="flex gap-2">
+        <input className="input font-mono" value={value} onChange={(e) => onChange(e.target.value)} placeholder="e.g. 1791029" />
+        {can('easyPv') && (
+          <button type="button" className="btn-secondary shrink-0" onClick={() => (open ? setOpen(false) : find())}>
+            {open ? 'Close' : 'Find'}
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2">
+          <input
+            className="input"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={client ? 'Showing matches for ' + client.name + ' · type to search all' : 'Search by customer, address or ID'}
+          />
+          {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+          {projects === null ? <p className="py-3 text-center text-sm text-slate-400">Loading Easy-PV projects...</p> : (
+            <ul className="mt-1 max-h-56 overflow-y-auto divide-y divide-slate-100">
+              {shown.slice(0, 30).map((p) => (
+                <li key={p._id}>
+                  <button
+                    type="button"
+                    className={'w-full text-left px-2 py-2 rounded hover:bg-slate-50 ' + (p._id === value ? 'bg-brand-50' : '')}
+                    onClick={() => { onChange(p._id); setOpen(false) }}
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-slate-800 truncate">{p.customer || p.name || 'Project ' + p._id}</span>
+                      <span className="font-mono text-xs text-slate-500 shrink-0">{p._id}</span>
+                    </span>
+                    <span className="block text-xs text-slate-500 truncate">
+                      {[p.address, p.created && shortDate(p.created), p.status].filter(Boolean).join(' · ') || '--'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {!shown.length && (
+                <li className="py-3 text-center text-sm text-slate-400">
+                  {words.length ? 'No Easy-PV project matches.' : client ? 'No Easy-PV project matches ' + client.name + '. Type to search all projects.' : 'Pick a client, or type to search.'}
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * "Import from Easy-PV" for a design form: pick the client's Easy-PV project and
+ * fill the form from its design. onFill gets the found fields as form strings;
+ * fields Easy-PV doesn't have are left out, so the form keeps its own.
+ */
+export function EasyPvDesignImport({ client, projectId, onProjectChange, onFill }) {
+  const { can } = useAuth()
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState(null) // { kind, text }
+  if (!can('easyPv')) return null
+
+  const fill = async () => {
+    const id = String(projectId || '').trim()
+    if (!id) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      const found = easyPvDesign(await api.get('/easy-pv/projects/' + encodeURIComponent(id)))
+      const keys = Object.keys(found)
+      if (!keys.length) {
+        setMessage({ kind: 'error', text: 'Easy-PV project ' + id + ' has no panels, inverter, battery or roofs to import yet.' })
+        return
+      }
+      onFill(Object.fromEntries(keys.map((k) => [k, String(found[k])])))
+      setMessage({ kind: 'success', text: 'Filled ' + keys.length + ' field' + (keys.length === 1 ? '' : 's') + ' from Easy-PV project ' + id + '. Check them, then save.' })
+    } catch (err) { setMessage({ kind: 'error', text: err.message }) } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 mb-4">
+      <p className="text-sm font-medium text-slate-800">Import from Easy-PV</p>
+      <p className="text-xs text-slate-500 mb-2">
+        Pick {client?.name ? client.name + '’s' : 'the client’s'} Easy-PV project to fill in the panels, inverter, battery and roof.
+      </p>
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="flex-1 min-w-[min(260px,100%)]">
+          <EasyPvProjectPicker value={projectId || ''} onChange={(v) => { onProjectChange(v); setMessage(null) }} client={client} />
+        </div>
+        <button type="button" className="btn-primary shrink-0" disabled={busy || !String(projectId || '').trim()} onClick={fill}>
+          {busy ? 'Importing...' : 'Fill from Easy-PV'}
+        </button>
+      </div>
+      {message && <p className={'mt-2 text-xs ' + (message.kind === 'error' ? 'text-red-600' : 'text-emerald-700')}>{message.text}</p>}
+    </div>
+  )
 }
 
 /** Creates a new installation, or edits `install` when one is passed. */
@@ -483,6 +609,15 @@ function InstallationFormModal({ open, install, onClose, onSaved }) {
               ))}
             </select>
           </Field>
+          {needsDesign(form.products) && (
+            <Field label="Easy-PV Project ID">
+              <EasyPvProjectPicker
+                value={form.easyPvProjectId}
+                onChange={(v) => setForm((f) => ({ ...f, easyPvProjectId: v }))}
+                client={selectedClient}
+              />
+            </Field>
+          )}
           <Field label="Site">
             <input className="input" list="client-sites" value={form.site} onChange={chooseSite} placeholder={selectedClient?.sites?.length ? 'Pick or type a site' : ''} />
             <datalist id="client-sites">{(selectedClient?.sites || []).map((s) => <option key={s._id || s.name} value={s.name} />)}</datalist>
@@ -541,13 +676,28 @@ function SystemDesignPanel({ install, products, canDesign, onSaved }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const start = () => { setForm(designForm(install.design)); setError(''); setNotice(''); setEditing(true) }
+  const [projectId, setProjectId] = useState(install.easyPvProjectId || '')
+
+  const start = () => { setForm(designForm(install.design)); setProjectId(install.easyPvProjectId || ''); setError(''); setNotice(''); setEditing(true) }
+  // Opens the editor filled from the linked Easy-PV design (found: form strings from easyPvDesign).
+  const startFrom = (found) => {
+    const current = designForm(install.design)
+    setForm({ ...current, ...found, notes: current.notes || found.notes || '' })
+    setProjectId(install.easyPvProjectId || '')
+    setError('')
+    setNotice('Filled from Easy-PV project ' + install.easyPvProjectId + '. Check the values, then save.')
+    setEditing(true)
+  }
+
   const save = async (e) => {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
-      await api.put('/installations/' + install._id, { design: designPayload(form) })
+      const payload = { design: designPayload(form) }
+      // Keep the job linked to the project the design came from.
+      if (projectId.trim() !== (install.easyPvProjectId || '')) payload.easyPvProjectId = projectId.trim()
+      await api.put('/installations/' + install._id, payload)
       setEditing(false)
       setNotice('Design saved.')
       onSaved()
@@ -558,6 +708,12 @@ function SystemDesignPanel({ install, products, canDesign, onSaved }) {
     return (
       <form onSubmit={save} className="py-2 space-y-4">
         <Banner onDismiss={() => setError('')}>{error}</Banner>
+        <EasyPvDesignImport
+          client={install.client}
+          projectId={projectId}
+          onProjectChange={setProjectId}
+          onFill={(found) => setForm((f) => ({ ...f, ...found, notes: f.notes || found.notes || '' }))}
+        />
         <DesignFields value={form} onChange={setForm} products={products} />
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={() => setEditing(false)}>Cancel</button>
@@ -579,6 +735,65 @@ function SystemDesignPanel({ install, products, canDesign, onSaved }) {
           </div>
         )
         : <p className="mt-4 text-xs text-slate-400">The system is designed by the engineer to MCS standards.</p>}
+      <EasyPvDesignCard install={install} canDesign={canDesign} onUse={startFrom} />
+    </div>
+  )
+}
+
+/**
+ * The job's Easy-PV design, read live from Easy-PV (the project in
+ * install.easyPvProjectId): equipment, bill of materials and roofs.
+ */
+function EasyPvDesignCard({ install, canDesign, onUse }) {
+  const { can } = useAuth()
+  const id = install.easyPvProjectId
+  const allowed = can('easyPv')
+  const { data, loading, error, reload } = useFetch(allowed && id ? '/easy-pv/projects/' + encodeURIComponent(id) : null)
+  if (!allowed) return null
+
+  if (!id) {
+    return (
+      <div className="mt-6 rounded-lg border border-dashed border-slate-300 px-4 py-3 text-sm text-slate-500">
+        No Easy-PV design is linked to this job.
+        {canDesign ? ' Click Edit design and use Import from Easy-PV to pick the client’s project.' : ' Link the Easy-PV project ID in Edit installation.'}
+      </div>
+    )
+  }
+
+  const found = data ? easyPvDesign(data) : {}
+  const hasDesign = Object.keys(found).length > 0
+  const action = (
+    <div className="flex flex-wrap items-center gap-3">
+      <Link to={'/easy-pv/projects/' + encodeURIComponent(id)} className="text-sm text-brand-600 hover:underline">Open project</Link>
+      {canDesign && hasDesign && (
+        <button
+          type="button"
+          className="btn-secondary text-sm"
+          onClick={() => onUse(Object.fromEntries(Object.entries(found).map(([k, v]) => [k, String(v)])))}
+        >
+          Use in design
+        </button>
+      )}
+    </div>
+  )
+
+  return (
+    <div className="mt-6">
+      {loading && !data ? (
+        <p className="text-sm text-slate-400">Loading the Easy-PV design for project {id}...</p>
+      ) : error ? (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Could not load Easy-PV project {id}: {error}{' '}
+          <button type="button" className="underline" onClick={reload}>Try again</button>
+        </div>
+      ) : hasDesign ? (
+        <EasyPvSystemDesign data={data} subtitle={'Live from Easy-PV project ' + id} action={action} />
+      ) : (
+        <div className="rounded-lg border border-slate-200 px-4 py-3 text-sm text-slate-500 flex flex-wrap items-center justify-between gap-2">
+          <span>Easy-PV project {id} has no panels, inverter or roofs designed yet.</span>
+          {action}
+        </div>
+      )}
     </div>
   )
 }
@@ -750,6 +965,13 @@ export function InstallationDetails() {
                     : <span className="text-slate-400">Not linked</span>}
                   {install.quotation && <span className="ml-1.5"><Badge>{install.quotation.status}</Badge></span>}
                 </Row>
+                {(needsDesign(products) || install.easyPvProjectId) && (
+                  <Row label="Easy-PV Project">
+                    {install.easyPvProjectId
+                      ? <Link to={'/easy-pv/projects/' + encodeURIComponent(install.easyPvProjectId)} className="font-mono text-brand-600 hover:underline">{install.easyPvProjectId}</Link>
+                      : <span className="text-slate-400">Not linked</span>}
+                  </Row>
+                )}
                 <Row label="Engineer">{install.engineer?.name || install.engineerName || 'Unassigned'}</Row>
                 <Row label="Site">{install.site || '--'}</Row>
                 <Row label="Install Date">{shortDate(install.installDate)}</Row>
