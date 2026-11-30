@@ -22,7 +22,10 @@ const ContactSchema = new mongoose.Schema({
 const NoteSchema = new mongoose.Schema({
   body: String,
   author: String,
+  // Who wrote it: they (or an admin) can edit or remove it (routes/clientItems.js).
+  authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   createdAt: { type: Date, default: Date.now },
+  editedAt: Date,
 }, { _id: true })
 
 const ClientSchema = new mongoose.Schema({

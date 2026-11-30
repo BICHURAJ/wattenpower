@@ -30,6 +30,9 @@ import Installation from '../models/Installation.js'
 import Quotation from '../models/Quotation.js'
 import SiteSurvey from '../models/SiteSurvey.js'
 import { clientSearch } from '../installationSearch.js'
+import clientDocumentRoutes from './clientDocuments.js'
+import clientItemRoutes from './clientItems.js'
+import ClientDocument from '../models/ClientDocument.js'
 
 const router = express.Router()
 
@@ -54,6 +57,8 @@ router.use('/installations', installationRoutes)
 // Site surveys (Operations > Site Survey) and job photos (checked in photos.js).
 router.use('/site-surveys', authorize('siteSurveys'), siteSurveyRoutes)
 router.use('/photos', photoRoutes)
+// Files kept against a client (Clients > Documents; checked in clientDocuments.js).
+router.use('/client-documents', clientDocumentRoutes)
 // Easy-PV solar design projects and leads. Reading needs easyPv read; each
 // write route checks create/update/delete itself (most are POSTs to Easy-PV).
 router.use('/easy-pv', requirePermission('easyPv', 'read'), easyPvRoutes)
@@ -83,11 +88,15 @@ router.delete('/clients/:id', async (req, res, next) => {
     }
 
     await Lead.updateMany({ convertedClient: client._id }, { $unset: { convertedClient: 1 } })
+    await ClientDocument.deleteMany({ client: client._id })
     await client.deleteOne()
     await Activity.create({ type: 'client', text: 'Client deleted: ' + client.name, by: req.user?.name })
     res.json({ ok: true })
   } catch (err) { next(err) }
 })
+
+// A client's sites, contacts and notes, one at a time (clientItems.js).
+router.use('/clients/:id', clientItemRoutes)
 
 router.use('/clients', crudRouter(Client, {
   // Every word must match the client's details, products, jobs or quotes (installationSearch.js).
