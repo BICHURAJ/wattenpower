@@ -4,6 +4,7 @@ import Installation from '../models/Installation.js'
 import Client from '../models/Client.js'
 import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
+import { noteLogRoutes } from './noteLog.js'
 import { stepsFor, stepDone, progressOrderProblem, PRODUCT_KEYS } from '../processes.js'
 import { handoverSectionsFor, handoverProgress } from '../handoverChecklist.js'
 
@@ -91,48 +92,8 @@ router.delete('/:id/tasks/:taskId', async (req, res, next) => {
 
 // --- Notes -------------------------------------------------------------------------
 // Anyone who can edit installations adds notes; you edit or delete your own,
-// and people who can delete installations (admins) can remove any.
-
-const ownNote = (req, note) => String(note.authorId) === String(req.user._id)
-
-router.post('/:id/notes', async (req, res, next) => {
-  try {
-    const job = await Installation.findById(req.params.id)
-    if (!job) return res.status(404).json({ error: 'Installation not found' })
-    const body = String(req.body?.body || '').trim()
-    if (!body) return res.status(400).json({ error: 'Write a note first.' })
-    job.noteLog.push({ body: body.slice(0, 4000), author: req.user.name, authorId: req.user._id })
-    await job.save()
-    res.status(201).json(job.noteLog)
-  } catch (err) { next(err) }
-})
-
-router.put('/:id/notes/:noteId', async (req, res, next) => {
-  try {
-    const job = await Installation.findById(req.params.id)
-    const note = job?.noteLog.id(req.params.noteId)
-    if (!note) return res.status(404).json({ error: 'Note not found' })
-    if (!ownNote(req, note)) return res.status(403).json({ error: 'You can only edit your own notes.' })
-    const body = String(req.body?.body || '').trim()
-    if (!body) return res.status(400).json({ error: 'A note cannot be empty. Delete it instead.' })
-    note.body = body.slice(0, 4000)
-    note.editedAt = new Date()
-    await job.save()
-    res.json(job.noteLog)
-  } catch (err) { next(err) }
-})
-
-router.delete('/:id/notes/:noteId', async (req, res, next) => {
-  try {
-    const job = await Installation.findById(req.params.id)
-    const note = job?.noteLog.id(req.params.noteId)
-    if (!note) return res.status(404).json({ error: 'Note not found' })
-    if (!ownNote(req, note) && !userCan(req.user, 'installations', 'delete')) return res.status(403).json({ error: 'You can only delete your own notes.' })
-    note.deleteOne()
-    await job.save()
-    res.json(job.noteLog)
-  } catch (err) { next(err) }
-})
+// and people who can delete installations (admins) can remove any (noteLog.js).
+router.use('/', noteLogRoutes(Installation, { resource: 'installations', label: 'Installation' }))
 
 // --- DNO application / notification -------------------------------------------------
 

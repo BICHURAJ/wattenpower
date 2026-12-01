@@ -19,6 +19,7 @@ const NAV_GROUPS = [
   {
     label: 'Sales',
     items: [
+      { to: '/sales', label: 'Sales Portal', resource: 'quotations', icon: 'M3 3v18h18M7 15l4-4 3 3 6-6M15 8h5v5' },
       { to: '/clients', label: 'Clients', resource: 'clients', icon: 'M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z' },
       { to: '/leads', label: 'Website Leads', resource: 'leads', icon: 'M4 4h16v12H5.2L4 17.2V4Z' },
       { to: '/quotations', label: 'Quotations', resource: 'quotations', icon: 'M6 2h9l5 5v15H6V2Zm9 0v5h5' },

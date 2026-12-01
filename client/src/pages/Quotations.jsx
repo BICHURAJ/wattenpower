@@ -9,6 +9,8 @@ import { exportQuotationPdf } from '../reports/quotation'
 import { useAuth } from '../auth'
 import { normaliseProducts, ProductChips, ProductPicker } from '../processes'
 import { quoteTemplate } from '../quoteTemplates'
+import { NoteLog } from '../components/JobNotes'
+import { CUSTOMER_TYPES } from '../sales/financeCalc'
 
 const STATUSES = ['All', 'Draft', 'Sent', 'Accepted', 'Declined', 'Expired']
 
@@ -331,10 +333,7 @@ function QuotationForm({ quote }) {
           <div className="mt-4 grid sm:grid-cols-3 gap-4">
             <Field label="Payment / Finance">
               <select className="input" value={form.financeOption} onChange={set('financeOption')}>
-                <option>Pay in Full</option>
-                <option>Finance Plan</option>
-                <option>OLEV Grant Funded</option>
-                <option>None</option>
+                {['Pay in Full', 'Deposit & Balance', 'Finance Plan', 'Grant Funded', 'Grant + Finance', 'OLEV Grant Funded', 'None'].map((o) => <option key={o}>{o}</option>)}
               </select>
             </Field>
             {editing && (
@@ -545,6 +544,23 @@ export function QuotationDetails() {
             <Row label="Valid Until">{shortDate(quote.validUntil)}</Row>
             <Row label="Reference">{quote.reference || '--'}</Row>
             <Row label="Payment">{quote.financeOption}</Row>
+            {quote.customerType && <Row label="Customer type">{CUSTOMER_TYPES[quote.customerType]?.label || quote.customerType}</Row>}
+            {(quote.funding || []).map((g) => (
+              <Row key={g.scheme || g.name} label="Grant">{g.name} · {money(g.amount)}{g.claimedBy === 'customer' ? ' (customer claims)' : ''}</Row>
+            ))}
+            {quote.finance?.provider && (
+              <>
+                <Row label="Finance">{quote.finance.providerName} · {money(quote.finance.monthly)} × {quote.finance.termMonths} at {quote.finance.apr}% APR</Row>
+                <Row label="Finance status">
+                  <Badge>{quote.finance.status || 'Not started'}</Badge>
+                  {quote.finance.reference && <span className="ml-1.5 text-xs text-slate-500">Ref {quote.finance.reference}</span>}                </Row>
+              </>
+            )}
+            {quote.deal?.solar && (
+              <Row label="Solar estimate">
+                {quote.deal.solar.generationKwh?.toLocaleString('en-GB')} kWh/yr · {money(quote.deal.solar.firstYearSaving)} year 1{quote.deal.solar.payback ? ' · payback ~' + quote.deal.solar.payback + ' yrs' : ''}
+              </Row>
+            )}
             <Row label="Installation">
               {(quote.installations || []).length === 0
                 ? <span className="text-slate-400">{quote.status === 'Accepted' ? 'None linked' : 'Created when accepted'}</span>
@@ -590,7 +606,17 @@ export function QuotationDetails() {
             </>
           )}
 
-          {tab === 'Notes' && <p className="text-sm text-slate-600 py-4">{quote.notes || 'No notes on this quotation.'}</p>}
+          {tab === 'Notes' && (
+            <NoteLog
+              notes={quote.noteLog}
+              base={'/quotations/' + quote._id + '/notes'}
+              resource="quotations"
+              general={quote.notes}
+              canEdit={canEdit}
+              placeholder="Add a note -- a call with the customer, a price change, what they asked for..."
+              audience="this quotation"
+            />
+          )}
 
           {tab === 'Documents' && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 p-3">

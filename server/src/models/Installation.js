@@ -4,6 +4,7 @@ import mongoose from 'mongoose'
 export const DNO_ROUTES = ['G98', 'G99', 'EV charge point', 'Not required']
 export const DNO_STATUSES = ['Not submitted', 'Awaiting approval', 'Approved', 'Rejected', 'Notified']
 import { LocationSchema } from './Client.js'
+import { NoteSchema } from './NoteSchema.js'
 import { SystemDesignSchema } from './SystemDesign.js'
 import { PRODUCT_KEYS, HAND_STEP_KEYS, stepDone, progressOrderProblem } from '../processes.js'
 
@@ -18,13 +19,7 @@ const TaskSchema = new mongoose.Schema({
   doneBy: String,
 }, { _id: true, timestamps: true })
 
-// A note on the job's log (Notes tab). The job's single `notes` field stays as its general notes.
-const NoteSchema = new mongoose.Schema({
-  body: { type: String, required: true, trim: true, maxlength: 4000 },
-  author: String,
-  authorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-  editedAt: Date,
-}, { _id: true, timestamps: true })
+// Notes tab: a log of notes (NoteSchema.js). The job's single `notes` field stays as its general notes.
 
 // Screens 9/10 -- covers "Technical Team / Lead Engineer" through "Installation Completed".
 const InstallationSchema = new mongoose.Schema({

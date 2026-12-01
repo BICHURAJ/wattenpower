@@ -19,6 +19,9 @@
 // add, and remove your own; delete = remove anyone's). Completing a survey also
 // needs installationProgress, as it ticks the job's survey step.
 //
+// salesSettings: the Sales Portal's packages, funding schemes and finance rates
+// (read = see them, update = change them). Admins change them.
+//
 // easyPv is the Easy-PV solar design page (projects, forms, files and leads in
 // Easy-PV). Its project data includes the parts list with prices, so engineers
 // don't get it by default.
@@ -44,7 +47,7 @@ export const PERMISSIONS = {
     dashboard: R, clients: ALL, leads: ALL, quotations: ALL, installations: ALL, tickets: ALL, grants: ALL,
     engineers: ALL, compliance: ALL, documents: ALL, stock: ALL, vans: ALL, tools: ALL, activities: R, users: ALL,
     quoteValues: R, installationProgress: ['update'], allActivity: R, systemDesign: RU,
-    siteSurveys: ALL, photos: ALL, easyPv: ALL,
+    siteSurveys: ALL, photos: ALL, easyPv: ALL, salesSettings: RU,
   },
   // Money: grant claims, quote values and payment terms, stock costs.
   finance: {

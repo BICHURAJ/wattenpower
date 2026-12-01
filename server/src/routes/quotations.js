@@ -5,6 +5,7 @@ import Activity from '../models/Activity.js'
 import { crudRouter } from '../middleware/crud.js'
 import { syncAfterQuotationChange } from '../quoteProgress.js'
 import { quotationSearch } from '../installationSearch.js'
+import { noteLogRoutes } from './noteLog.js'
 
 const router = express.Router()
 
@@ -116,6 +117,15 @@ router.delete('/:id', async (req, res, next) => {
     res.json({ ok: true })
   } catch (err) { next(err) }
 })
+
+// New quotes remember who raised them (Sales Portal > My deals).
+router.post('/', (req, res, next) => {
+  if (req.body) { req.body.createdBy = req.user._id; req.body.createdByName = req.user.name }
+  next()
+})
+
+// Notes tab: add, edit and delete notes one at a time.
+router.use('/', noteLogRoutes(Quotation, { resource: 'quotations', label: 'Quotation' }))
 
 router.use('/', crudRouter(Quotation, {
   // Every word must match the quote, its items, products, client or linked jobs (installationSearch.js).

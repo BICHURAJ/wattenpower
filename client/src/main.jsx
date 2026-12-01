@@ -19,6 +19,7 @@ import { QuotationsList, QuotationCreate, QuotationEdit, QuotationDetails } from
 import { InstallationsList, InstallationDetails, InstallationCertification } from './pages/Installations'
 import { SupportList, GrantsList, GrantSubmission } from './pages/Support'
 import EasyPv, { EasyPvProject } from './pages/EasyPv'
+import SalesPortal from './pages/SalesPortal'
 import { ComplianceHub, StockInventory, VansTools, Engineers, DocumentsPage } from './pages/Operations'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -36,6 +37,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="clients" element={<ClientsList />} />
             <Route path="clients/:id" element={<ClientDetails />} />
             <Route path="leads" element={<LeadsList />} />
+            <Route path="sales" element={<SalesPortal />} />
             <Route path="quotations" element={<QuotationsList />} />
             <Route path="quotations/new" element={<QuotationCreate />} />
             <Route path="quotations/:id" element={<QuotationDetails />} />

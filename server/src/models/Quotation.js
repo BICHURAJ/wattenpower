@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { PRODUCT_KEYS } from '../processes.js'
+import { NoteSchema } from './NoteSchema.js'
 import { DISCOUNT_TYPES, lineAmounts, quoteTotals } from '../quoteMath.js'
 
 const ItemSchema = new mongoose.Schema({
@@ -15,6 +16,20 @@ const HistorySchema = new mongoose.Schema({
   by: String,
   at: { type: Date, default: Date.now },
 }, { _id: true })
+
+// Where a finance application has got to (Sales Portal > Finance). Mirrored in client/src/sales/financeCalc.js.
+export const FINANCE_STATUSES = ['Not started', 'Referred', 'Application sent', 'Approved', 'Referred back', 'Declined', 'Documents signed', 'Paid out', 'Cancelled']
+export const FINANCE_OPEN = ['Referred', 'Application sent', 'Approved', 'Referred back', 'Documents signed']
+export const FINANCE_OPTIONS = ['None', 'Pay in Full', 'Deposit & Balance', 'Finance Plan', 'Grant Funded', 'Grant + Finance', 'OLEV Grant Funded']
+
+// A grant or other funding taken off the quote (Sales Portal deal calculator).
+const FundingSchema = new mongoose.Schema({
+  scheme: String, // key in the Sales Portal settings
+  name: String,
+  amount: { type: Number, min: 0 },
+  units: Number,
+  claimedBy: { type: String, enum: ['installer', 'customer'], default: 'installer' },
+}, { _id: false })
 
 // Screens 6/7/8 -- the "Quotations" document on the workflow.
 const QuotationSchema = new mongoose.Schema({
@@ -39,7 +54,9 @@ const QuotationSchema = new mongoose.Schema({
   vatTotal: { type: Number, default: 0 }, // on the discounted prices
   total: { type: Number, default: 0 }, // what the customer pays
   status: { type: String, enum: ['Draft', 'Sent', 'Accepted', 'Declined', 'Expired'], default: 'Draft' },
-  notes: String,
+  notes: String, // general notes, from the quote form
+  // Notes tab: a log of notes, added, edited and deleted one at a time (routes/noteLog.js).
+  noteLog: [NoteSchema],
   // Wording on the PDF, filled in from the product template (client/src/quoteTemplates.js)
   // when the quote is created and editable per quote.
   title: { type: String, trim: true, maxlength: 120 }, // headline, e.g. "Ohme EV Charger Installation"
@@ -47,7 +64,32 @@ const QuotationSchema = new mongoose.Schema({
   paymentTerms: { type: String, trim: true, maxlength: 300 },
   showLinePrices: { type: Boolean, default: false }, // line prices on the PDF, or description and quantity only
   // "Financials & Contracts" node -- finance options + EV grant intent captured at quote stage.
-  financeOption: { type: String, enum: ['None', 'Pay in Full', 'Finance Plan', 'OLEV Grant Funded'], default: 'None' },
+  financeOption: { type: String, enum: FINANCE_OPTIONS, default: 'None' },
+  // Sales Portal: who the customer is (decides grants and VAT relief), the
+  // funding on the quote, and the finance quoted and its application.
+  customerType: { type: String, enum: ['', 'homeowner', 'flat', 'renter', 'landlord', 'business'], default: '' },
+  funding: [FundingSchema],
+  finance: {
+    provider: String, // key in the Sales Portal settings
+    providerName: String,
+    credit: Number, // amount borrowed
+    deposit: Number,
+    apr: Number,
+    fixedRate: Number,
+    termMonths: Number,
+    deferralMonths: Number,
+    monthly: Number,
+    totalRepayable: Number,
+    status: { type: String, enum: FINANCE_STATUSES, default: 'Not started' },
+    statusAt: Date,
+    reference: String, // the lender's application reference
+    notes: String,
+  },
+  // The deal calculator's inputs and solar figures, as they were when quoted.
+  deal: mongoose.Schema.Types.Mixed,
+  // Who raised the quote (the Sales Portal's "My deals").
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+  createdByName: String,
   history: [HistorySchema],
 }, { timestamps: true })
 

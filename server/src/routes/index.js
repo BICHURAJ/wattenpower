@@ -32,6 +32,7 @@ import SiteSurvey from '../models/SiteSurvey.js'
 import { clientSearch } from '../installationSearch.js'
 import clientDocumentRoutes from './clientDocuments.js'
 import clientItemRoutes from './clientItems.js'
+import salesRoutes from './sales.js'
 import ClientDocument from '../models/ClientDocument.js'
 
 const router = express.Router()
@@ -57,6 +58,8 @@ router.use('/installations', installationRoutes)
 // Site surveys (Operations > Site Survey) and job photos (checked in photos.js).
 router.use('/site-surveys', authorize('siteSurveys'), siteSurveyRoutes)
 router.use('/photos', photoRoutes)
+// Sales Portal: pipeline, finance applications, packages / schemes / rates (sales.js).
+router.use('/sales', requirePermission('quotations', 'read'), salesRoutes)
 // Files kept against a client (Clients > Documents; checked in clientDocuments.js).
 router.use('/client-documents', clientDocumentRoutes)
 // Easy-PV solar design projects and leads. Reading needs easyPv read; each
