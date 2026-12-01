@@ -21,6 +21,7 @@ import { SupportList, GrantsList, GrantSubmission } from './pages/Support'
 import EasyPv, { EasyPvProject } from './pages/EasyPv'
 import SalesPortal from './pages/SalesPortal'
 import LeadScreening from './pages/LeadScreening'
+import { SubcontractorsList, SubcontractorDetails } from './pages/Subcontractors'
 import { ComplianceHub, StockInventory, VansTools, Engineers, DocumentsPage } from './pages/Operations'
 
 ReactDOM.createRoot(document.getElementById('root')).render(
@@ -41,6 +42,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="leads/new" element={<LeadScreening />} />
             <Route path="leads/:id" element={<LeadScreening />} />
             <Route path="sales" element={<SalesPortal />} />
+            <Route path="subcontractors" element={<SubcontractorsList />} />
+            <Route path="subcontractors/:id" element={<SubcontractorDetails />} />
             <Route path="quotations" element={<QuotationsList />} />
             <Route path="quotations/new" element={<QuotationCreate />} />
             <Route path="quotations/:id" element={<QuotationDetails />} />

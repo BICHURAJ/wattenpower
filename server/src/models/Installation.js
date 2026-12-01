@@ -77,6 +77,14 @@ const InstallationSchema = new mongoose.Schema({
     since: Date,
     previousStatus: String,
   },
+  // Subcontractors on the job (Operations > Subcontractors), and what they do.
+  subcontractors: [{
+    subcontractor: { type: mongoose.Schema.Types.ObjectId, ref: 'Subcontractor', required: true },
+    name: String, // kept if the subcontractor is deleted
+    work: { type: String, trim: true, maxlength: 200 },
+    assignedAt: { type: Date, default: Date.now },
+    assignedBy: String,
+  }],
   tasks: [TaskSchema],
   notes: String,
   noteLog: [NoteSchema],

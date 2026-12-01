@@ -22,8 +22,13 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
 
   const text = await res.text();
   const data = text ? JSON.parse(text) : null;
-  if (!res.ok)
-    throw new Error(data?.error || "Request failed (" + res.status + ")");
+  if (!res.ok) {
+    // status and data let callers act on the details (e.g. a 409 with matches).
+    const err = new Error(data?.error || "Request failed (" + res.status + ")");
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 

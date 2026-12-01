@@ -150,7 +150,10 @@ const LeadSchema = new mongoose.Schema({
     phoenixReference: String,
     decision: { type: String, enum: ['', 'Pending', 'Approved', 'Declined'], default: '' },
   },
-  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  // Who raised the lead, and who looks after it; both can follow its progress (leadProgress.js).
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+  createdByName: String,
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
   assignedToName: String,
 }, { timestamps: true })
 

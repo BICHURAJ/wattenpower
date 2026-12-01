@@ -19,6 +19,10 @@
 // add, and remove your own; delete = remove anyone's). Completing a survey also
 // needs installationProgress, as it ticks the job's survey step.
 //
+// subcontractors: Operations > Subcontractors (companies, contacts,
+// certificates, files, putting them on jobs). subcontractorApproval: approving
+// one for use -- admins only, and not changed by tab access.
+//
 // salesSettings: the Sales Portal's packages, funding schemes and finance rates
 // (read = see them, update = change them). Admins change them.
 //
@@ -48,24 +52,25 @@ export const PERMISSIONS = {
     engineers: ALL, compliance: ALL, documents: ALL, stock: ALL, vans: ALL, tools: ALL, activities: R, users: ALL,
     quoteValues: R, installationProgress: ['update'], allActivity: R, systemDesign: RU,
     siteSurveys: ALL, photos: ALL, easyPv: ALL, salesSettings: RU,
+    subcontractors: ALL, subcontractorApproval: ['update'],
   },
   // Money: grant claims, quote values and payment terms, stock costs.
   finance: {
     dashboard: R, clients: R, leads: R, quotations: RU, installations: R, tickets: R, grants: RCU,
     engineers: R, compliance: R, documents: R, stock: RU, vans: R, tools: R, activities: R,
-    quoteValues: R, siteSurveys: R, photos: R, easyPv: R,
+    quoteValues: R, siteSurveys: R, photos: R, easyPv: R, subcontractors: R,
   },
   // Enquiry to accepted quote, and booking the job.
   sales: {
     dashboard: R, clients: RCU, leads: ALL, quotations: RCU, installations: RCU, tickets: RCU, grants: R,
     engineers: R, compliance: R, documents: R, stock: R, vans: R, tools: R, activities: R,
-    siteSurveys: RU, photos: RCU, easyPv: RCU,
+    siteSurveys: RU, photos: RCU, easyPv: RCU, subcontractors: R,
   },
   // Doing the work: job progress, certificates, support visits, kit. No prices.
   engineer: {
     dashboard: R, clients: R, installations: RU, tickets: RCU,
     engineers: R, compliance: RU, documents: R, stock: RU, vans: RU, tools: RU, activities: R,
-    installationProgress: ['update'], systemDesign: RU, siteSurveys: RCU, photos: RCU,
+    installationProgress: ['update'], systemDesign: RU, siteSurveys: RCU, photos: RCU, subcontractors: R,
   },
 }
 
@@ -89,6 +94,7 @@ export const AREAS = [
   { key: 'tickets', label: 'Post-Install Support', resources: ['tickets'] },
   { key: 'grants', label: 'OZEV Grants', resources: ['grants'] },
   { key: 'engineers', label: 'Engineers', resources: ['engineers'] },
+  { key: 'subcontractors', label: 'Subcontractors', resources: ['subcontractors'] },
   { key: 'siteSurveys', label: 'Site Survey', resources: ['siteSurveys'] },
   { key: 'photos', label: 'Job photos', resources: ['photos'] },
   { key: 'compliance', label: 'Compliance Hub', resources: ['compliance'] },

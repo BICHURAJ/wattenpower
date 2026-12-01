@@ -11,6 +11,8 @@ import {
 import { sizing, suggestedSolarOutcome } from '../leads/solarScreening'
 import { SolarBatterySections, SolarResult, solarAnswers } from '../leads/SolarBatterySections'
 import { Question, Check, Stat } from '../leads/FormBits'
+import LeadJourney from '../leads/LeadJourney'
+import ClientCheck from '../leads/ClientCheck'
 
 // Lead screening (Leads > New lead, or open a lead). The sections follow the
 // products: EV uses the OZEV sales team guide (scheme, grant estimate, OZEV
@@ -20,13 +22,15 @@ import { Question, Check, Stat } from '../leads/FormBits'
 // MCS design decide the system.
 
 const SOURCES = ['Phone', 'Email', 'Website', 'Referral', 'Walk-in', 'Existing customer']
+const LEAD_TYPES = ['Installation Enquiry', 'Survey Request', 'Support Request', 'General Enquiry']
+const CONTACT_METHODS = ['Phone', 'Email', 'SMS']
 const LEAD_STATUSES = ['New', 'Contacted', 'Survey Booked', 'Quoted', 'Closed']
 const GRANT_SCHEMES = ['rentersFlats', 'landlord', 'onStreet']
 const OUTCOME_TONE = { potentiallyEligible: 'green', furtherChecks: 'amber', unlikely: 'red', notGrant: 'slate' }
 
 const blankLead = (products = ['ev']) => ({
   fullName: '', phone: '', email: '', address: '', postcode: '', source: 'Phone', status: 'New', products,
-  message: '', assignedTo: '',
+  message: '', assignedTo: '', leadType: 'Installation Enquiry', preferredContactMethod: 'Phone',
   screening: { enquiryChannel: 'inbound', sockets: 1 },
   solar: { stage: products.includes('ev') ? '' : 'Qualification' },
   ozev: { stage: products.includes('ev') ? 'Screening' : '' },
@@ -71,6 +75,7 @@ function ScreeningForm({ initial, leadId, onSaved }) {
   const [notice, setNotice] = useState('')
   const [outcomeTouched, setOutcomeTouched] = useState(Boolean(initial.screening.outcome))
   const [solarTouched, setSolarTouched] = useState(Boolean(initial.solar?.outcome))
+  const [journeyKey, setJourneyKey] = useState(0) // bump to reload Work progress
   const hasEv = (form.products || []).includes('ev')
   const hasSolar = (form.products || []).some((p) => p === 'solar' || p === 'battery')
   const solarProducts = (form.products || []).filter((p) => p === 'solar' || p === 'battery')
@@ -106,7 +111,6 @@ function ScreeningForm({ initial, leadId, onSaved }) {
       const num = (v) => (v === '' || v == null ? undefined : Number(v))
       const payload = {
         ...form,
-        leadType: 'Installation Enquiry',
         products: normaliseProducts(form.products, { allowEmpty: true }),
         screening: hasEv ? {
           ...s,
@@ -135,6 +139,18 @@ function ScreeningForm({ initial, leadId, onSaved }) {
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
 
+  const remove = async () => {
+    const converted = Boolean(form.convertedClient)
+    if (!window.confirm('Delete the lead ' + form.fullName + '? This cannot be undone.'
+      + (converted ? ' The client made from it, and their quotes and jobs, are kept.' : ''))) return
+    setBusy(true)
+    setError('')
+    try {
+      await api.del('/leads/' + leadId)
+      navigate('/leads')
+    } catch (err) { setError(err.message); setBusy(false) }
+  }
+
   const people = [...(user ? [{ id: user.id, name: user.name + ' (me)' }] : []), ...(staff.data?.items || []).filter((p) => String(p.id || p._id) !== String(user?.id))]
 
   return (
@@ -144,10 +160,26 @@ function ScreeningForm({ initial, leadId, onSaved }) {
         subtitle={[hasEv && 'EV · OZEV grants', hasSolar && solarProducts.map((p) => (p === 'solar' ? 'Solar PV' : 'Battery storage')).join(' + '), 'Phoenix finance rules'].filter(Boolean).join(' · ')}
       >
         <Link to="/leads" className="btn-secondary">Back to leads</Link>
+        {leadId && can('leads', 'delete') && (
+          <button type="button" className="btn-secondary text-red-600 hover:bg-red-50 hover:border-red-200" disabled={busy} onClick={remove}>Delete</button>
+        )}
         {canEdit && <button className="btn-primary" disabled={busy}>{busy ? 'Saving...' : leadId ? 'Save' : 'Save lead'}</button>}
       </PageHeader>
       <Banner onDismiss={() => setError('')}>{error}</Banner>
       <Banner kind="success" onDismiss={() => setNotice('')}>{notice}</Banner>
+
+      {leadId && (
+        <div className="mb-4">
+          {(form.createdByName || form.assignedToName) && (
+            <p className="mb-2 text-xs text-slate-500">
+              {form.createdByName && <>Raised by <span className="font-medium text-slate-700">{form.createdByName}</span></>}
+              {form.createdByName && form.assignedToName && ' · '}
+              {form.assignedToName && <>Looked after by <span className="font-medium text-slate-700">{form.assignedToName}</span></>}
+            </p>
+          )}
+          <LeadJourney key={journeyKey} leadId={leadId} onLinked={(client) => set('convertedClient', client._id)} />
+        </div>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-3">
         <fieldset disabled={!canEdit} className="xl:col-span-2 space-y-4 min-w-0">
@@ -180,6 +212,30 @@ function ScreeningForm({ initial, leadId, onSaved }) {
                   {people.map((p) => <option key={p.id || p._id} value={p.id || p._id}>{p.name}</option>)}
                 </select>
               </Field>
+            </div>
+            <ClientCheck
+              lead={{ email: form.email, phone: form.phone, fullName: form.fullName, postcode: form.postcode }}
+              leadId={leadId}
+              linkedClientId={form.convertedClient}
+              onPick={(clientId) => set('convertedClient', clientId)}
+              onLinked={(client) => { set('convertedClient', client._id); setJourneyKey((k) => k + 1) }}
+            />
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field label="Enquiry type">
+                <select className="input" value={form.leadType || 'Installation Enquiry'} onChange={(e) => set('leadType', e.target.value)}>
+                  {LEAD_TYPES.map((x) => <option key={x}>{x}</option>)}
+                </select>
+              </Field>
+              <Field label="Preferred contact">
+                <select className="input" value={form.preferredContactMethod || 'Phone'} onChange={(e) => set('preferredContactMethod', e.target.value)}>
+                  {CONTACT_METHODS.map((x) => <option key={x}>{x}</option>)}
+                </select>
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Their message / what they asked for">
+                  <textarea className="input" rows={3} maxLength={4000} value={form.message || ''} onChange={(e) => set('message', e.target.value)} />
+                </Field>
+              </div>
             </div>
             <div className="mt-4"><Question label="How did this enquiry come in?" value={s.enquiryChannel} options={OPTIONS.enquiryChannel} onChange={(v) => setS('enquiryChannel', v)} /></div>
           </Card>

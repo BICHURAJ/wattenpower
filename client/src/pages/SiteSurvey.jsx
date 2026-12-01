@@ -264,6 +264,7 @@ export function SiteSurveyEditor() {
   const [photos, setPhotos] = useState([])
   const [booking, setBooking] = useState({ scheduledAt: '', surveyor: '' })
   const [saveState, setSaveState] = useState('') // '', 'saving', 'saved'
+  const [manualOpen, setManualOpen] = useState(false)
   const [busySlot, setBusySlot] = useState(null)
   const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
@@ -354,14 +355,15 @@ export function SiteSurveyEditor() {
     } catch (err) { setError(err.message) }
   }
 
-  const complete = async () => {
+  const complete = async (manual) => {
     setError('')
     try {
       clearTimeout(timer.current)
       await flush()
-      const s = await api.post('/site-surveys/' + id + '/complete')
+      const s = await api.post('/site-surveys/' + id + '/complete', manual ? { manual: true, ...manual } : undefined)
       apply(s)
-      setNotice('Survey completed. The job\'s "Site / roof survey" step is now ticked.')
+      setManualOpen(false)
+      setNotice('Survey completed' + (manual ? ' manually' : '') + '. The job\'s "Site / roof survey" step is now ticked.')
     } catch (err) { setError(err.message) }
   }
 
@@ -377,6 +379,7 @@ export function SiteSurveyEditor() {
 
   if (error && !survey) return <Banner>{error}</Banner>
   if (!survey) return <Loading />
+  const manualDone = locked && survey.manual?.reason
 
   const address = [job.address || job.client?.address, job.postcode || job.client?.postcode].filter(Boolean).join(', ')
   const other = photos.filter((p) => !p.slot)
@@ -415,12 +418,23 @@ export function SiteSurveyEditor() {
             {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'All saved' : ''}
           </div>
           {!locked && canComplete && (
-            <button type="button" className="btn-primary" disabled={progress.missing.length > 0 || job.status === 'On Hold'} onClick={complete}
-              title={progress.missing.length ? progress.missing.length + ' required items left' : 'Complete the survey'}>
-              Complete survey
-            </button>
+            <div className="flex flex-wrap gap-2">
+              {progress.missing.length > 0 && (
+                <button type="button" className="btn-secondary" disabled={job.status === 'On Hold'} onClick={() => setManualOpen((o) => !o)}
+                  title="Mark it completed without the full checklist, e.g. surveyed on paper">
+                  Mark completed manually
+                </button>
+              )}
+              <button type="button" className="btn-primary" disabled={progress.missing.length > 0 || job.status === 'On Hold'} onClick={() => complete()}
+                title={progress.missing.length ? progress.missing.length + ' required items left' : 'Complete the survey'}>
+                Complete survey
+              </button>
+            </div>
           )}
         </div>
+        {manualOpen && !locked && canComplete && (
+          <ManualComplete missing={progress.missing} onCancel={() => setManualOpen(false)} onConfirm={(m) => complete(m)} />
+        )}
         {progress.issues.length > 0 && (
           <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
             <span className="font-semibold">{progress.issues.length} item{progress.issues.length === 1 ? '' : 's'} need action:</span> {progress.issues.map((i) => i.label).join('; ')}
@@ -429,7 +443,13 @@ export function SiteSurveyEditor() {
         {locked && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-slate-500">
-              {survey.legacy ? 'Survey completed. No checklist is on file for this job.' : 'Completed ' + shortDate(survey.completedAt) + (survey.completedBy ? ' by ' + survey.completedBy : '') + '. The survey is locked.'}
+              {survey.legacy ? 'Survey completed. No checklist is on file for this job.' : 'Completed ' + (manualDone ? 'manually ' : '') + shortDate(survey.completedAt) + (survey.completedBy ? ' by ' + survey.completedBy : '') + '. The survey is locked.'}
+              {manualDone && (
+                <span className="mt-1 block text-amber-800">
+                  Reason: {survey.manual.reason}{survey.manual.note ? ' · ' + survey.manual.note : ''}
+                  {survey.manual.missing ? ' · ' + survey.manual.missing + ' required item' + (survey.manual.missing === 1 ? ' was' : 's were') + ' still open' : ''}
+                </span>
+              )}
             </p>
             {canComplete && (
               <button type="button" className="btn-secondary text-xs px-3 py-1.5" onClick={reopen}
@@ -527,6 +547,40 @@ export function SiteSurveyEditor() {
 }
 
 /** A date as the value of a datetime-local input (local time). */
+const MANUAL_REASONS = ['Paper survey', 'Video / photo survey', 'Previous survey on file', 'Not needed for this job', 'Other']
+
+/** Completing a survey without the full checklist: a reason, an optional note, and what's still open. */
+function ManualComplete({ missing, onCancel, onConfirm }) {
+  const [reason, setReason] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const ready = reason && (reason !== 'Other' || note.trim())
+  const confirm = async () => { setBusy(true); try { await onConfirm({ reason, note }) } finally { setBusy(false) } }
+  return (
+    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+      <p className="text-sm font-medium text-amber-900">Mark the survey completed without the full checklist</p>
+      <p className="text-xs text-amber-800 mt-0.5">
+        {missing.length} required item{missing.length === 1 ? ' is' : 's are'} still open: {missing.slice(0, 5).map((m) => m.label).join('; ')}{missing.length > 5 ? '...' : ''}.
+        This ticks the job's survey step and locks the survey; the reason is kept on it.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {MANUAL_REASONS.map((r) => (
+          <button key={r} type="button" onClick={() => setReason(r)}
+            className={'rounded-full border px-3 py-1 text-sm ' + (reason === r ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300')}>
+            {r}
+          </button>
+        ))}
+      </div>
+      <textarea className="input mt-2" rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)}
+        placeholder={reason === 'Other' ? 'Why is it being completed manually? (required)' : 'Note (optional), e.g. where the paper survey is filed'} />
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" className="btn-secondary text-sm" disabled={busy} onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn-primary text-sm" disabled={!ready || busy} onClick={confirm}>{busy ? 'Completing...' : 'Mark completed'}</button>
+      </div>
+    </div>
+  )
+}
+
 function toLocalInput(value) {
   const d = new Date(value)
   const pad = (n) => String(n).padStart(2, '0')

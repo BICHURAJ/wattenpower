@@ -29,6 +29,13 @@ const SiteSurveySchema = new mongoose.Schema({
   completedBy: String,
   // Completed before surveys were recorded in the CRM (no checklist on file).
   legacy: { type: Boolean, default: false },
+  // Completed by hand without the full checklist (e.g. surveyed on paper or by
+  // video call): why, and how many required items were still open then.
+  manual: {
+    reason: { type: String, enum: ['', 'Paper survey', 'Video / photo survey', 'Previous survey on file', 'Not needed for this job', 'Other'], default: '' },
+    note: { type: String, trim: true, maxlength: 1000 },
+    missing: Number,
+  },
 }, { timestamps: true })
 
 SiteSurveySchema.index({ status: 1 })

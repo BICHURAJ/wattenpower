@@ -14,6 +14,8 @@ import SiteSurvey from '../models/SiteSurvey.js'
 import SitePhoto from '../models/SitePhoto.js'
 import { ensureSurvey, refreshSurvey } from '../surveyService.js'
 import extraRoutes from './installationExtras.js'
+import Subcontractor from '../models/Subcontractor.js'
+import { compliance } from '../subcontractorRules.js'
 
 const router = express.Router()
 
@@ -232,6 +234,15 @@ router.get('/:id', async (req, res, next) => {
     // Also keeps the stored step (used by lists and the dashboard map) in line with the quote.
     install.progress = { ...install.progress }
     await syncInstallation(install)
+    // Subcontractors on the job, with whether they're compliant today.
+    if (install.subcontractors?.length) {
+      const subs = await Subcontractor.find({ _id: { $in: install.subcontractors.map((s) => s.subcontractor) } }).select('name approval trades hasEmployees certificates status').lean()
+      install.subcontractors = install.subcontractors.map((a) => {
+        const sub = subs.find((s) => String(s._id) === String(a.subcontractor))
+        const c = sub ? compliance(sub) : null
+        return { ...a, name: sub?.name || a.name, compliance: c ? { status: c.status, problems: c.problems } : null }
+      })
+    }
     res.json(install)
   } catch (err) { next(err) }
 })

@@ -263,6 +263,10 @@ router.put('/:id', async (req, res, next) => {
 
 // Complete the survey: every required item and photo must be done. Ticks the
 // job's "Site / roof survey" step, so it's for engineers (and admins).
+// { manual: true, reason, note } completes it by hand without the full
+// checklist (surveyed on paper, by video...): a reason is required, and how
+// many required items were still open is kept on the survey.
+const MANUAL_REASONS = ['Paper survey', 'Video / photo survey', 'Previous survey on file', 'Not needed for this job', 'Other']
 router.post('/:id/complete', async (req, res, next) => {
   try {
     if (!userCan(req.user, 'installationProgress', 'update')) {
@@ -275,20 +279,34 @@ router.post('/:id/complete', async (req, res, next) => {
     if (!job) return res.status(404).json({ error: 'Installation not found' })
     if (job.status === 'On Hold') return res.status(409).json({ error: 'This job is on hold. Resume it before completing the survey.' })
 
+    const b = req.body || {}
+    const manual = Boolean(b.manual)
+    const note = String(b.note || '').trim().slice(0, 1000)
+    if (manual) {
+      if (!MANUAL_REASONS.includes(b.reason)) return res.status(400).json({ error: 'Choose why the survey is being completed manually.' })
+      if (b.reason === 'Other' && !note) return res.status(400).json({ error: 'Add a note saying why.' })
+    }
+
     const p = await refreshSurvey(survey, job)
-    if (p.missing.length) {
+    if (p.missing.length && !manual) {
       return res.status(409).json({ error: p.missing.length + ' required item' + (p.missing.length === 1 ? '' : 's') + ' still to do: ' + p.missing.slice(0, 3).map((m) => m.label).join('; ') + (p.missing.length > 3 ? '...' : '') })
     }
     survey.status = 'Completed'
     survey.completedAt = new Date()
     survey.completedBy = req.user.name
+    survey.manual = manual ? { reason: b.reason, note, missing: p.missing.length } : { reason: '', note: '', missing: undefined }
     await survey.save()
     if (!job.progress.get('siteSurveyCompleted')) {
       job.progress.set('siteSurveyCompleted', true)
       job.$locals.fromSurvey = true
       await job.save()
     }
-    await Activity.create({ type: 'installation', text: 'Site survey completed for ' + job.installNo, refId: job._id, by: req.user.name })
+    await Activity.create({
+      type: 'installation',
+      text: 'Site survey completed' + (manual ? ' manually (' + b.reason + (p.missing.length ? ', ' + p.missing.length + ' items open' : '') + ')' : '') + ' for ' + job.installNo,
+      refId: job._id,
+      by: req.user.name,
+    })
     res.json(await surveyView(survey))
   } catch (err) { next(err) }
 })
@@ -325,6 +343,7 @@ router.post('/:id/reopen', async (req, res, next) => {
     survey.status = 'In progress'
     survey.completedAt = undefined
     survey.completedBy = undefined
+    survey.manual = { reason: '', note: '', missing: undefined }
     survey.legacy = false
     await refreshSurvey(survey, job)
     await Activity.create({ type: 'installation', text: 'Site survey reopened for ' + job.installNo, refId: job._id, by: req.user.name })

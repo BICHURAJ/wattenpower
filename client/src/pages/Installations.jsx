@@ -973,6 +973,20 @@ export function InstallationDetails() {
                   </Row>
                 )}
                 <Row label="Engineer">{install.engineer?.name || install.engineerName || 'Unassigned'}</Row>
+                {install.subcontractors?.length > 0 && (
+                  <Row label="Subcontractors">
+                    {install.subcontractors.map((a) => (
+                      <span key={a.subcontractor} className="block">
+                        {can('subcontractors')
+                          ? <Link to={'/subcontractors/' + a.subcontractor} className="text-brand-600 hover:underline">{a.name}</Link>
+                          : a.name}
+                        {a.work && <span className="text-slate-500"> · {a.work}</span>}
+                        {a.compliance?.status === 'notCompliant' && <span className="ml-1 text-xs text-red-600" title={a.compliance.problems.join('; ')}>(not compliant)</span>}
+                        {a.compliance?.status === 'expiring' && <span className="ml-1 text-xs text-amber-700">(certificate expiring)</span>}
+                      </span>
+                    ))}
+                  </Row>
+                )}
                 <Row label="Site">{install.site || '--'}</Row>
                 <Row label="Install Date">{shortDate(install.installDate)}</Row>
                 <Row label="Supply Type">{install.supplyType}</Row>
