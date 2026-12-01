@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { api, qs, shortDate } from '../api'
 import {
   PageHeader, Card, Table, Badge, SearchInput, Select, Pagination, Field, Banner, Loading, useFetch, BrandLogo,
@@ -7,6 +7,8 @@ import {
 import { useAuth } from '../auth'
 import LocationPicker from '../components/LocationPicker'
 import { useProcesses, ProductPicker, ProductChips, productLabel } from '../processes'
+import { SCHEMES, OPTIONS } from '../leads/ozevScreening'
+import { SOLAR_OPTIONS } from '../leads/solarScreening'
 
 // Screen 5: Website Lead Capture.
 // This is the "Website (Lead Capture)" node on the workflow -- it posts to a
@@ -128,6 +130,7 @@ export function LeadsList() {
   const [error, setError] = useState('')
   const { data, loading, reload } = useFetch('/leads' + qs({ q: search, status, products: product, page }))
   const { can } = useAuth()
+  const navigate = useNavigate()
   // Converting updates the lead and creates a client.
   const canConvert = can('leads', 'update') && can('clients', 'create')
 
@@ -154,14 +157,37 @@ export function LeadsList() {
     { key: 'email', header: 'Email' },
     { key: 'phone', header: 'Phone' },
     { key: 'products', header: 'Interested in', render: (r) => <ProductChips products={r.products} size="xs" emptyLabel="Not sure" /> },
-    { key: 'leadType', header: 'Lead Type' },
+    { key: 'source', header: 'Source', render: (r) => r.source || '--' },
+    {
+      key: 'screening', header: 'Screening', render: (r) => (r.screening?.scheme || r.solar?.outcome
+        ? (
+          <span className="text-xs">
+            {r.screening?.scheme && (
+              <span className="block">
+                <span className="text-slate-700">EV: {SCHEMES[r.screening.scheme]?.short}</span>
+                {r.screening.outcome && <span className="text-slate-500"> · {OPTIONS.outcome[r.screening.outcome]}</span>}
+                {r.ozev?.stage && <span className="text-slate-400"> · {r.ozev.stage}</span>}
+              </span>
+            )}
+            {r.solar?.outcome && (
+              <span className="block">
+                <span className="text-slate-700">Solar/battery: {SOLAR_OPTIONS.outcome[r.solar.outcome]}</span>
+                {r.solar.estimatedKwp ? <span className="text-slate-500"> · ~{r.solar.estimatedKwp} kWp</span> : null}
+                {r.solar.stage && <span className="text-slate-400"> · {r.solar.stage}</span>}
+              </span>
+            )}
+          </span>
+        )
+        : <span className="text-xs text-slate-400">Not screened</span>),
+    },
     { key: 'createdAt', header: 'Received', render: (r) => shortDate(r.createdAt) },
     { key: 'status', header: 'Status', render: (r) => <Badge>{r.status}</Badge> },
     {
       key: 'actions',
       header: 'Actions',
       render: (r) => (
-        <span className="flex flex-wrap gap-3">
+        <span className="flex flex-wrap gap-3" onClick={(e) => e.stopPropagation()}>
+          <Link to={'/leads/' + r._id} className="text-brand-600 text-sm hover:underline">{r.screening?.scheme || r.solar?.outcome ? 'Open' : 'Screen'}</Link>
           {r.convertedClient
             ? <span className="text-xs text-slate-400">Converted</span>
             : canConvert
@@ -177,8 +203,10 @@ export function LeadsList() {
 
   return (
     <>
-      <PageHeader title="Website Leads" subtitle="Enquiries captured by the public website form">
-        <Link to="/lead-capture" className="btn-primary">Open public form</Link>
+      <PageHeader title="Leads" subtitle="Website enquiries, and phone, email and referral leads with EV screening">
+        <Link to="/lead-capture" className="btn-secondary">Open public form</Link>
+        {can('leads', 'create') && <Link to="/leads/new?products=solar,battery" className="btn-secondary">+ Solar / battery lead</Link>}
+        {can('leads', 'create') && <Link to="/leads/new" className="btn-primary">+ EV lead</Link>}
       </PageHeader>
 
       <Banner onDismiss={() => setError('')}>{error}</Banner>
@@ -196,7 +224,7 @@ export function LeadsList() {
         </div>
         {loading ? <Loading /> : (
           <>
-            <Table columns={columns} rows={data?.items || []} empty="No website enquiries yet." />
+            <Table columns={columns} rows={data?.items || []} empty="No leads yet." onRowClick={(r) => navigate('/leads/' + r._id)} />
             <Pagination page={data?.page} pages={data?.pages} total={data?.total} onChange={setPage} />
           </>
         )}

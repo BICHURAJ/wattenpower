@@ -45,6 +45,10 @@ export function createApp(config) {
     try {
       // Only the form's own fields -- a visitor can't set status, source or links to clients.
       const b = req.body || {}
+      // The website asks for both (staff may record a lead with just one).
+      if (!String(b.email || '').trim() || !String(b.phone || '').trim()) {
+        return res.status(400).json({ error: 'Please enter your email address and phone number.' })
+      }
       const lead = await Lead.create({
         fullName: b.fullName, email: b.email, phone: b.phone,
         address: b.address, postcode: b.postcode, location: b.location,

@@ -1,4 +1,5 @@
 import express from 'express'
+import mongoose from 'mongoose'
 
 import { requireAuth, authorize, requirePermission } from '../middleware/auth.js'
 import { crudRouter } from '../middleware/crud.js'
@@ -22,6 +23,7 @@ import Ticket from '../models/Ticket.js'
 import Grant from '../models/Grant.js'
 import ComplianceItem from '../models/ComplianceItem.js'
 import DocumentRef from '../models/DocumentRef.js'
+import User from '../models/User.js'
 import StockItem from '../models/StockItem.js'
 import Van from '../models/Van.js'
 import Tool from '../models/Tool.js'
@@ -112,9 +114,25 @@ router.use('/clients', crudRouter(Client, {
 
 // Screen 5: the public website lead form posts here. It is mounted again below
 // the auth wall for staff, and separately as a public route in index.js.
+// Staff leads and EV screening: record who screened it, and the responsible person's name.
+const stampLead = async (req, res, next) => {
+  try {
+    const b = req.body
+    if (b?.screening && typeof b.screening === 'object') Object.assign(b.screening, { screenedBy: req.user.name, screenedAt: new Date() })
+    if (b && 'assignedTo' in b) {
+      const user = mongoose.isValidObjectId(b.assignedTo) ? await User.findById(b.assignedTo).select('name').lean() : null
+      b.assignedTo = user?._id || null
+      b.assignedToName = user?.name || ''
+    }
+    next()
+  } catch (err) { next(err) }
+}
+router.post('/leads', stampLead)
+router.put('/leads/:id', stampLead)
+
 router.use('/leads', crudRouter(Lead, {
-  searchFields: ['fullName', 'email', 'phone', 'postcode'],
-  filterFields: ['status', 'leadType', 'products'],
+  searchFields: ['fullName', 'email', 'phone', 'postcode', 'screening.vehicleMake', 'ozev.reference'],
+  filterFields: ['status', 'leadType', 'products', 'screening.scheme', 'screening.outcome', 'ozev.stage', 'solar.outcome', 'solar.stage'],
 }))
 
 // Turn a website enquiry into a real client record.
