@@ -19,6 +19,7 @@ import { JobPhotos } from '../components/Photos'
 import HandoverPanel from '../components/Handover'
 import DnoPanel, { dnoSummary } from '../components/DnoPanel'
 import ScaffoldingPanel, { ScaffoldBadge } from '../components/ScaffoldingPanel'
+import { WorksOrdersCard } from './WorksOrders'
 import JobTasks from '../components/JobTasks'
 import JobNotes from '../components/JobNotes'
 import { recentEasyPvProjects, clientMatch, easyPvDesign, SystemDesign as EasyPvSystemDesign } from './EasyPv'
@@ -1063,6 +1064,7 @@ export function InstallationDetails() {
 
         <div className="space-y-4">
         {survey && <SurveyCard survey={survey} />}
+        {can('worksOrders') && <WorksOrdersCard installationId={id} />}
         <Card
           title="Progress"
           action={canHold && canProgress && (

@@ -118,11 +118,16 @@ router.get('/:id', async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
+// Add one: the company's fields, and optionally contact: { name, role, phone, email }, its first person.
 router.post('/', async (req, res, next) => {
   try {
     const fields = companyFields(req.body)
     if (!fields.name) return res.status(400).json({ error: 'Enter the company name.' })
-    const sub = await Subcontractor.create({ ...fields, approval: 'Pending' })
+    const contact = contactFields(req.body?.contact || {})
+    const withContact = Boolean(contact.name || contact.role || contact.phone || contact.email)
+    const problem = withContact && contactProblem(contact)
+    if (problem) return res.status(400).json({ error: problem })
+    const sub = await Subcontractor.create({ ...fields, approval: 'Pending', contacts: withContact ? [{ ...contact, primary: true }] : [] })
     await Activity.create({ type: 'engineer', text: 'Subcontractor added: ' + sub.name, refId: sub._id, by: req.user.name })
     res.status(201).json(view(sub))
   } catch (err) { next(err) }

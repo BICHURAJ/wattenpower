@@ -165,6 +165,8 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
     areas: '', hasEmployees: false, status: 'Active', rating: '', dayRate: '', paymentTerms: '',
     ...(sub || {}),
   }))
+  const [person, setPerson] = useState({ name: '', role: '', phone: '', email: '' }) // a new company's first contact
+  const setPersonField = (k) => (e) => setPerson({ ...person, [k]: e.target.value })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
@@ -175,7 +177,7 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
     setBusy(true)
     setError('')
     try {
-      const saved = sub ? await api.put('/subcontractors/' + sub._id, form) : await api.post('/subcontractors', form)
+      const saved = sub ? await api.put('/subcontractors/' + sub._id, form) : await api.post('/subcontractors', { ...form, contact: person })
       onSaved(saved)
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
@@ -212,6 +214,19 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
             <select className="input" value={form.status} onChange={set('status')}>{config.statuses.map((s) => <option key={s}>{s}</option>)}</select>
           </Field>
         </div>
+        {!sub && (
+          <fieldset className="rounded-lg bg-slate-50 p-3">
+            <legend className="sr-only">Contact person</legend>
+            <p className="text-sm font-medium text-slate-800">Contact person</p>
+            <p className="mb-3 text-xs text-slate-500">Who you deal with there. Works orders are addressed to them. You can add more people later.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Name"><input className="input" value={person.name} onChange={setPersonField('name')} maxLength={120} /></Field>
+              <Field label="Role"><input className="input" value={person.role} onChange={setPersonField('role')} maxLength={80} placeholder="e.g. Director, Site supervisor" /></Field>
+              <Field label="Their phone"><input className="input" type="tel" value={person.phone} onChange={setPersonField('phone')} /></Field>
+              <Field label="Their email"><input className="input" type="email" value={person.email} onChange={setPersonField('email')} /></Field>
+            </div>
+          </fieldset>
+        )}
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={form.hasEmployees} onChange={(e) => setForm({ ...form, hasEmployees: e.target.checked })} />
           They have employees (employers’ liability insurance is then required)
@@ -378,8 +393,9 @@ function Contacts({ sub, canEdit, onChanged }) {
   )
 }
 
-function ContactModal({ sub, contact, onClose, onSaved }) {
-  const [form, setForm] = useState({ name: '', role: '', phone: '', email: '', primary: !sub.contacts.length, ...(contact || {}) })
+/** Add or edit a person at a subcontractor (also used on works orders). onSaved gets the saved subcontractor. */
+export function ContactModal({ sub, contact, role = '', onClose, onSaved }) {
+  const [form, setForm] = useState({ name: '', role, phone: '', email: '', primary: !sub.contacts.length, ...(contact || {}) })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
@@ -388,9 +404,9 @@ function ContactModal({ sub, contact, onClose, onSaved }) {
     setBusy(true)
     setError('')
     try {
-      if (contact) await api.put('/subcontractors/' + sub._id + '/contacts/' + contact._id, form)
-      else await api.post('/subcontractors/' + sub._id + '/contacts', form)
-      onSaved()
+      onSaved(contact
+        ? await api.put('/subcontractors/' + sub._id + '/contacts/' + contact._id, form)
+        : await api.post('/subcontractors/' + sub._id + '/contacts', form))
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
   return (

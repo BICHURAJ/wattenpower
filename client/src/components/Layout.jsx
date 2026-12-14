@@ -30,6 +30,7 @@ const NAV_GROUPS = [
     label: 'Jobs',
     items: [
       { to: '/installations', label: 'Installations', resource: 'installations', icon: 'M13 2 3 14h8l-1 8 10-12h-8l1-8Z' },
+      { to: '/works-orders', label: 'Works Orders', resource: 'worksOrders', icon: 'M9 3h6l1 2h3v16H5V5h3l1-2Zm-1 8h8m-8 4h5' },
       { to: '/support', label: 'Post-Install Support', resource: 'tickets', icon: 'M18 8a6 6 0 1 0-12 0v5l-2 3h16l-2-3V8Z' },
       { to: '/grants', label: 'OZEV Grants', resource: 'grants', icon: 'M12 2 2 7l10 5 10-5-10-5ZM2 17l10 5 10-5M2 12l10 5 10-5' },
     ],

@@ -93,6 +93,21 @@ function parseEasyPv(env, problems) {
   return Object.freeze({ apiKey, userEmail, baseUrl })
 }
 
+/**
+ * The Gmail account works orders are emailed from (gmail.js). Optional: until
+ * it's connected (npm run gmail:connect gives the refresh token), they can be
+ * drafted and downloaded but not sent.
+ */
+function parseGmail(env, problems) {
+  const [clientId, clientSecret, refreshToken] = ['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN'].map((k) => String(env[k] || '').trim())
+  if (!refreshToken) return null
+  if (!clientId || !clientSecret) {
+    problems.push('GMAIL_REFRESH_TOKEN is set but GMAIL_CLIENT_ID or GMAIL_CLIENT_SECRET is not. Set all three, or clear the token to turn Gmail off.')
+    return null
+  }
+  return Object.freeze({ clientId, clientSecret, refreshToken })
+}
+
 let current = null
 
 /** Reads and checks the environment. Throws a ConfigError listing every problem. */
@@ -103,8 +118,9 @@ export function loadConfig(env = process.env) {
   const corsOrigins = parseOrigins(env.CORS_ALLOWED_ORIGINS, isProduction, problems)
   const trustProxy = parseTrustProxy(env.TRUST_PROXY, problems)
   const easyPv = parseEasyPv(env, problems)
+  const gmail = parseGmail(env, problems)
   if (problems.length) throw new ConfigError(problems)
-  current = Object.freeze({ isProduction, jwtSecret: env.JWT_SECRET, corsOrigins: Object.freeze(corsOrigins), trustProxy, easyPv })
+  current = Object.freeze({ isProduction, jwtSecret: env.JWT_SECRET, corsOrigins: Object.freeze(corsOrigins), trustProxy, easyPv, gmail })
   return current
 }
 

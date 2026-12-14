@@ -23,6 +23,9 @@
 // certificates, files, putting them on jobs). subcontractorApproval: approving
 // one for use -- admins only, and not changed by tab access.
 //
+// worksOrders: Jobs > Works Orders, the orders emailed to subcontractors. They
+// carry the price agreed with them, so engineers don't get them by default.
+//
 // salesSettings: the Sales Portal's packages, funding schemes and finance rates
 // (read = see them, update = change them). Admins change them.
 //
@@ -52,19 +55,19 @@ export const PERMISSIONS = {
     engineers: ALL, compliance: ALL, documents: ALL, stock: ALL, vans: ALL, tools: ALL, activities: R, users: ALL,
     quoteValues: R, installationProgress: ['update'], allActivity: R, systemDesign: RU,
     siteSurveys: ALL, photos: ALL, easyPv: ALL, salesSettings: RU,
-    subcontractors: ALL, subcontractorApproval: ['update'],
+    subcontractors: ALL, subcontractorApproval: ['update'], worksOrders: ALL,
   },
   // Money: grant claims, quote values and payment terms, stock costs.
   finance: {
     dashboard: R, clients: R, leads: R, quotations: RU, installations: R, tickets: R, grants: RCU,
     engineers: R, compliance: R, documents: R, stock: RU, vans: R, tools: R, activities: R,
-    quoteValues: R, siteSurveys: R, photos: R, easyPv: R, subcontractors: R,
+    quoteValues: R, siteSurveys: R, photos: R, easyPv: R, subcontractors: R, worksOrders: R,
   },
   // Enquiry to accepted quote, and booking the job.
   sales: {
     dashboard: R, clients: RCU, leads: ALL, quotations: RCU, installations: RCU, tickets: RCU, grants: R,
     engineers: R, compliance: R, documents: R, stock: R, vans: R, tools: R, activities: R,
-    siteSurveys: RU, photos: RCU, easyPv: RCU, subcontractors: R,
+    siteSurveys: RU, photos: RCU, easyPv: RCU, subcontractors: R, worksOrders: RCU,
   },
   // Doing the work: job progress, certificates, support visits, kit. No prices.
   engineer: {
@@ -91,6 +94,7 @@ export const AREAS = [
   { key: 'quotations', label: 'Quotations', resources: ['quotations'] },
   { key: 'easyPv', label: 'Easy-PV', resources: ['easyPv'] },
   { key: 'installations', label: 'Installations', resources: ['installations'] },
+  { key: 'worksOrders', label: 'Works Orders', resources: ['worksOrders'] },
   { key: 'tickets', label: 'Post-Install Support', resources: ['tickets'] },
   { key: 'grants', label: 'OZEV Grants', resources: ['grants'] },
   { key: 'engineers', label: 'Engineers', resources: ['engineers'] },

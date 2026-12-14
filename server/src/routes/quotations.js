@@ -2,6 +2,8 @@ import express from 'express'
 import Quotation from '../models/Quotation.js'
 import Installation from '../models/Installation.js'
 import Activity from '../models/Activity.js'
+import WorksOrder from '../models/WorksOrder.js'
+import { createWorksOrder } from '../worksOrderService.js'
 import { crudRouter } from '../middleware/crud.js'
 import { syncAfterQuotationChange } from '../quoteProgress.js'
 import { quotationSearch } from '../installationSearch.js'
@@ -64,7 +66,14 @@ router.post('/:id/accept', async (req, res, next) => {
       })
     }
 
-    res.json({ quotation: quote, installation })
+    // The job's works order, drafted ready for a subcontractor and a price
+    // (Jobs > Works Orders). The quote is accepted whether or not this works.
+    let worksOrder = null
+    try {
+      if (!(await WorksOrder.exists({ installation: installation._id }))) worksOrder = await createWorksOrder(installation._id, req.user)
+    } catch (err) { console.error('[works order] not drafted for ' + installation.installNo + ':', err.message) }
+
+    res.json({ quotation: quote, installation, worksOrder: worksOrder && { _id: worksOrder._id, orderNo: worksOrder.orderNo } })
   } catch (err) { next(err) }
 })
 

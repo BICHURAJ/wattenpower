@@ -4,6 +4,7 @@ import Client from '../models/Client.js'
 import Certification from '../models/Certification.js'
 import Grant from '../models/Grant.js'
 import Ticket from '../models/Ticket.js'
+import WorksOrder from '../models/WorksOrder.js'
 import Activity from '../models/Activity.js'
 import { crudRouter } from '../middleware/crud.js'
 import { syncInstallation } from '../quoteProgress.js'
@@ -165,22 +166,24 @@ router.post('/:id/certification', requireProgressRight, async (req, res, next) =
   } catch (err) { next(err) }
 })
 
-// Delete an installation. Its certification goes with it, but grant claims and
-// support tickets are records we must keep, so an installation that has any
+// Delete an installation. Its certification goes with it, but grant claims,
+// support tickets and works orders that were sent are records we must keep, so an installation that has any
 // is refused -- mark it Cancelled instead.
 router.delete('/:id', async (req, res, next) => {
   try {
     const install = await Installation.findById(req.params.id)
     if (!install) return res.status(404).json({ error: 'Installation not found' })
 
-    const [grants, tickets] = await Promise.all([
+    const [grants, tickets, orders] = await Promise.all([
       Grant.countDocuments({ installation: install._id }),
       Ticket.countDocuments({ installation: install._id }),
+      WorksOrder.countDocuments({ installation: install._id, 'emails.0': { $exists: true } }),
     ])
-    if (grants || tickets) {
+    if (grants || tickets || orders) {
       const linked = [
         grants && grants + ' OZEV grant claim' + (grants === 1 ? '' : 's'),
         tickets && tickets + ' support ticket' + (tickets === 1 ? '' : 's'),
+        orders && orders + ' sent works order' + (orders === 1 ? '' : 's'),
       ].filter(Boolean).join(' and ')
       return res.status(409).json({
         error: install.installNo + ' has ' + linked + ' linked to it, so it cannot be deleted. Set its status to Cancelled instead.',
@@ -190,6 +193,7 @@ router.delete('/:id', async (req, res, next) => {
     await Certification.deleteMany({ installation: install._id })
     await SiteSurvey.deleteMany({ installation: install._id })
     await SitePhoto.deleteMany({ installation: install._id })
+    await WorksOrder.deleteMany({ installation: install._id })
     await install.deleteOne()
     await Activity.create({ type: 'installation', text: 'Installation ' + install.installNo + ' deleted', by: req.user?.name })
     res.json({ ok: true })

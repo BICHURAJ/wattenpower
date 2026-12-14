@@ -8,6 +8,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "test": "node --test \"test/*.test.js\"",
+    "gmail:connect": "node src/gmailConnect.js",
     "seed": "node src/seed.js",
     "seed:mock": "node src/seedMock.js",
     "seed:mock:clear": "node src/seedMock.js --clear",
@@ -19,6 +20,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
+    "fflate": "^0.8.4",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5",
     "morgan": "^1.10.0"

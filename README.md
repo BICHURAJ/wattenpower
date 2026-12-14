@@ -169,6 +169,9 @@ All endpoints are under `/api` and need a bearer token except where noted.
 | POST | `/installations/:id/dno-notify` | Record the DNO notification |
 | GET/POST | `/installations/:id/certification` | The electrical certificate |
 | POST | `/grants/:id/submit` | Submit the OLEV claim |
+| GET/POST/PUT/DELETE | `/works-orders` | Works orders: list, draft for a job, edit, delete a draft |
+| GET | `/works-orders/:id/document` | The works order as a Word file |
+| POST | `/works-orders/:id/send`, `/accept`, `/revise`, `/cancel`, `/fill`, `/design` | Email it through Gmail, record its acceptance, revise, cancel, fill blanks from the job, retake the system design |
 | GET | `/easy-pv/status` | Whether Easy-PV is set up |
 | POST | `/easy-pv/projects/list` | Easy-PV projects created between `start` and `end` |
 | POST/GET/PUT | `/easy-pv/projects`, `/easy-pv/projects/:id` | Create, read, update an Easy-PV project |
@@ -196,6 +199,34 @@ new one drawn with jsPDF (`modernProposal.js`) in Montserrat
 (`client/public/fonts`, SIL Open Font Licence). Nothing is uploaded. If
 Easy-PV changes its proposal layout, update the parser and its fixtures in
 `client/test/fixtures`.
+
+### Works orders and Gmail
+
+Accepting a quotation drafts a works order for its job (Jobs > Works Orders).
+Choose the subcontractor, fill in the price and dates, and send it: they get
+`docs/Works_Order_Template_-_Watten_Power.docx` filled in, by email. The copy
+the server fills in, `server/src/templates/works-order.docx`, has `{{markers}}`
+in its blank cells. The fields are listed in `server/src/worksOrder.js`.
+"System and products" follows the job's system design while the order is a
+draft, except for details typed in by hand.
+
+Emails go from one Gmail account through the Gmail API. The app may only send
+from it, never read it. To connect the account:
+
+1. In the [Google Cloud console](https://console.cloud.google.com) create a
+   project and enable the **Gmail API**.
+2. Set up the OAuth consent screen. For a Google Workspace account choose
+   **Internal**. Otherwise choose External, then **publish** the app: while it
+   is in "Testing", Google disconnects it after 7 days.
+3. Create an OAuth client ID of type **Desktop app**, and put its ID and secret
+   in `server/.env` as `GMAIL_CLIENT_ID` and `GMAIL_CLIENT_SECRET`.
+4. In `server/` run `npm run gmail:connect`, open the address it prints and
+   sign in with the sending account. Add the `GMAIL_REFRESH_TOKEN` line it
+   prints to `server/.env`, and restart the server.
+5. For Docker, put the same three settings in `docker.env`.
+
+The refresh token can send email as that account, so treat it as a password. To
+disconnect, remove the app at https://myaccount.google.com/permissions.
 
 ## Prototype limits
 

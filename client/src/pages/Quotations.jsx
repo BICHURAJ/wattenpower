@@ -489,6 +489,7 @@ export function QuotationDetails() {
         setNotice({
           text: 'Quotation accepted. Installation ' + result.installation.installNo + ' is linked to it.',
           installationId: result.installation._id,
+          worksOrder: can('worksOrders') ? result.worksOrder : null,
         })
       }
       reload()
@@ -527,6 +528,7 @@ export function QuotationDetails() {
       {notice && (
         <Banner kind="success" onDismiss={() => setNotice(null)}>
           {notice.text} <button className="underline" onClick={() => navigate('/installations/' + notice.installationId)}>View installation</button>
+          {notice.worksOrder && <> · <button className="underline" onClick={() => navigate('/works-orders/' + notice.worksOrder._id)}>Complete works order {notice.worksOrder.orderNo}</button></>}
         </Banner>
       )}
 

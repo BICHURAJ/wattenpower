@@ -39,6 +39,7 @@ import { findClientMatches } from '../clientMatch.js'
 import salesRoutes from './sales.js'
 import subcontractorRoutes from './subcontractors.js'
 import subcontractorFileRoutes from './subcontractorFiles.js'
+import worksOrderRoutes from './worksOrders.js'
 import ClientDocument from '../models/ClientDocument.js'
 
 const router = express.Router()
@@ -69,6 +70,8 @@ router.use('/sales', requirePermission('quotations', 'read'), salesRoutes)
 // Operations > Subcontractors, and their files (checked in subcontractorFiles.js).
 router.use('/subcontractors', subcontractorRoutes)
 router.use('/subcontractor-files', subcontractorFileRoutes)
+// Jobs > Works Orders: the orders emailed to subcontractors.
+router.use('/works-orders', authorize('worksOrders'), worksOrderRoutes)
 // Files kept against a client (Clients > Documents; checked in clientDocuments.js).
 router.use('/client-documents', clientDocumentRoutes)
 // Easy-PV solar design projects and leads. Reading needs easyPv read; each
