@@ -7,6 +7,8 @@ import { LocationSchema } from './Client.js'
 import { NoteSchema } from './NoteSchema.js'
 import { SystemDesignSchema } from './SystemDesign.js'
 import { PRODUCT_KEYS, HAND_STEP_KEYS, stepDone, progressOrderProblem } from '../processes.js'
+import { SCAFFOLD_STATUSES, statusAfterSteps } from '../scaffolding.js'
+import { currentUser } from '../requestContext.js'
 
 // A job task: something to do on this job, optionally due by a date and assigned to an engineer.
 const TaskSchema = new mongoose.Schema({
@@ -85,6 +87,18 @@ const InstallationSchema = new mongoose.Schema({
     assignedAt: { type: Date, default: Date.now },
     assignedBy: String,
   }],
+  // Scaffolding (scaffolding.js): set through PUT /:id/scaffolding only. No
+  // status = not recorded yet, so it's read from the job's steps (scaffoldStatus).
+  scaffolding: {
+    status: { type: String, enum: SCAFFOLD_STATUSES },
+    scaffolder: { type: mongoose.Schema.Types.ObjectId, ref: 'Subcontractor' },
+    name: String, // kept if the scaffolder is deleted
+    upDate: Date,
+    downDate: Date,
+    notes: { type: String, trim: true, maxlength: 1000 },
+    statusAt: Date,
+    statusBy: String,
+  },
   tasks: [TaskSchema],
   notes: String,
   noteLog: [NoteSchema],
@@ -136,6 +150,20 @@ InstallationSchema.pre('validate', function (next) {
     this.invalidate('progress.dnoApplication', this.dno.status === 'Rejected'
       ? 'The DNO rejected the application. Update the DNO record before ticking this step.'
       : 'DNO approval is still pending. Record the approval (Compliance tab) to tick this step.')
+  }
+  next()
+})
+
+// Ticking or unticking a scaffolding step by hand moves the scaffolding status with it.
+InstallationSchema.pre('validate', function (next) {
+  const status = this.scaffolding?.status
+  if (!this.isNew && status && !this.$locals.fromScaffolding && this.isModified('progress')) {
+    const now = statusAfterSteps(status, this.$locals.loadedProgress, this.progress, Boolean(this.scaffolding.scaffolder))
+    if (now !== status) {
+      this.scaffolding.status = now
+      this.scaffolding.statusAt = new Date()
+      this.scaffolding.statusBy = currentUser()?.name
+    }
   }
   next()
 })

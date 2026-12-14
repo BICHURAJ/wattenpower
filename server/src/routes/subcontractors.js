@@ -6,6 +6,7 @@ import Installation from '../models/Installation.js'
 import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
 import { compliance, certState, configForClient, TRADES, CERT_TYPES, STATUSES, APPROVALS } from '../subcontractorRules.js'
+import { scaffoldStatus, isOnSite } from '../scaffolding.js'
 import { noteLogRoutes } from './noteLog.js'
 
 // Operations > Subcontractors (client/src/pages/Subcontractors.jsx). Mounted
@@ -78,12 +79,12 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
-// Certificates that have expired or expire within `days` (default 60), for active subcontractors.
+// Certificates that have expired or expire within `days` (default 60), for active subcontractors (?trade= for one trade).
 router.get('/expiring', async (req, res, next) => {
   try {
     const days = Math.min(Number(req.query.days) || 60, 365)
     const until = new Date(Date.now() + days * 86400000)
-    const subs = await Subcontractor.find({ status: { $ne: 'Inactive' }, 'certificates.expiresAt': { $lte: until } }).select('name certificates').lean()
+    const subs = await Subcontractor.find({ status: { $ne: 'Inactive' }, 'certificates.expiresAt': { $lte: until }, ...(TRADES[req.query.trade] ? { trades: req.query.trade } : {}) }).select('name certificates').lean()
     const items = subs.flatMap((s) => s.certificates
       .filter((c) => c.expiresAt && new Date(c.expiresAt) <= until)
       .map((c) => ({ subcontractor: { _id: s._id, name: s.name }, certificate: c._id, type: c.type, label: c.type === 'other' && c.name ? c.name : CERT_TYPES[c.type], expiresAt: c.expiresAt, state: certState(c) })))
@@ -98,7 +99,7 @@ router.get('/:id', async (req, res, next) => {
     if (!sub) return
     const [jobs, files] = await Promise.all([
       Installation.find({ 'subcontractors.subcontractor': sub._id })
-        .select('installNo status installDate products client subcontractors')
+        .select('installNo status installDate products client subcontractors scaffolding progress')
         .populate('client', 'name')
         .sort('-installDate')
         .lean(),
@@ -108,6 +109,9 @@ router.get('/:id', async (req, res, next) => {
       jobs: jobs.map((j) => ({
         _id: j._id, installNo: j.installNo, status: j.status, installDate: j.installDate, products: j.products, client: j.client?.name || '',
         work: j.subcontractors.find((x) => String(x.subcontractor) === String(sub._id))?.work || '',
+        // Set when they're the job's scaffolder.
+        scaffolding: String(j.scaffolding?.scaffolder) === String(sub._id)
+          ? { status: scaffoldStatus(j), upDate: j.scaffolding.upDate, downDate: j.scaffolding.downDate } : null,
       })),
       files: files.map(({ data, ...f }) => f), // eslint-disable-line no-unused-vars
     }))
@@ -330,6 +334,13 @@ router.delete('/:id/jobs/:installationId', async (req, res, next) => {
     const job = await Installation.findById(req.params.installationId)
     if (!job) return res.status(404).json({ error: 'Installation not found' })
     job.subcontractors = job.subcontractors.filter((x) => String(x.subcontractor) !== String(req.params.id))
+    // If they're its scaffolder, the job needs another (unless the scaffolding has been up already).
+    if (String(job.scaffolding?.scaffolder) === String(req.params.id)) {
+      if (isOnSite(scaffoldStatus(job))) return res.status(409).json({ error: 'Their scaffolding on ' + job.installNo + ' is recorded as ' + scaffoldStatus(job).toLowerCase() + '. Change it on the job’s Scaffolding tab first.' })
+      job.scaffolding.scaffolder = undefined
+      job.scaffolding.name = undefined
+      if (['Requested', 'Booked'].includes(job.scaffolding.status)) job.scaffolding.status = 'Not arranged'
+    }
     await job.save()
     res.json({ ok: true })
   } catch (err) { next(err) }

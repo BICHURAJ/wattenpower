@@ -16,6 +16,8 @@ import { ensureSurvey, refreshSurvey } from '../surveyService.js'
 import extraRoutes from './installationExtras.js'
 import Subcontractor from '../models/Subcontractor.js'
 import { compliance } from '../subcontractorRules.js'
+import scaffoldingRoutes from './scaffolding.js'
+import { scaffoldStatus } from '../scaffolding.js'
 
 const router = express.Router()
 
@@ -59,13 +61,19 @@ const guardDesign = (req, res, next) =>
     ? next()
     : res.status(403).json({ error: 'Only engineers can change the system design.' }))
 
-// The handover is recorded through its own routes (installationExtras.js), never a plain update.
-const dropHandover = (req, res, next) => { if (req.body) delete req.body.handover; next() }
-router.post('/', dropHandover, guardProgressFields, guardDesign)
-router.put('/:id', dropHandover, guardProgressFields, guardDesign)
+// The handover and scaffolding are recorded through their own routes
+// (installationExtras.js, scaffolding.js), never a plain update.
+const OWN_ROUTE = /^(handover|scaffolding)(\.|$)/
+const dropOwnRoute = (req, res, next) => {
+  for (const key of Object.keys(req.body || {})) if (OWN_ROUTE.test(key)) delete req.body[key]
+  next()
+}
+router.post('/', dropOwnRoute, guardProgressFields, guardDesign)
+router.put('/:id', dropOwnRoute, guardProgressFields, guardDesign)
 
 // Handover record and the analytics report.
 router.use('/', extraRoutes)
+router.use('/', scaffoldingRoutes)
 
 router.post('/:id/hold', requireProgressRight, async (req, res, next) => {
   try {
@@ -243,6 +251,7 @@ router.get('/:id', async (req, res, next) => {
         return { ...a, name: sub?.name || a.name, compliance: c ? { status: c.status, problems: c.problems } : null }
       })
     }
+    install.scaffolding = { ...install.scaffolding, status: scaffoldStatus(install) }
     res.json(install)
   } catch (err) { next(err) }
 })

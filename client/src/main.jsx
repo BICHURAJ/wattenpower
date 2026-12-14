@@ -42,8 +42,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
             <Route path="leads/new" element={<LeadScreening />} />
             <Route path="leads/:id" element={<LeadScreening />} />
             <Route path="sales" element={<SalesPortal />} />
-            <Route path="subcontractors" element={<SubcontractorsList />} />
-            <Route path="subcontractors/:id" element={<SubcontractorDetails />} />
+            {/* Keyed: the two areas share their pages, so moving between them starts afresh. */}
+            <Route path="subcontractors" element={<SubcontractorsList key="subcontractors" />} />
+            <Route path="subcontractors/:id" element={<SubcontractorDetails key="subcontractors" />} />
+            <Route path="scaffolders" element={<SubcontractorsList key="scaffolders" scaffolders />} />
+            <Route path="scaffolders/:id" element={<SubcontractorDetails key="scaffolders" scaffolders />} />
             <Route path="quotations" element={<QuotationsList />} />
             <Route path="quotations/new" element={<QuotationCreate />} />
             <Route path="quotations/:id" element={<QuotationDetails />} />

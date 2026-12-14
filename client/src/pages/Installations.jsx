@@ -18,6 +18,7 @@ import { StaticMap, useMapPrefs, streetViewUrl } from '../components/mapView'
 import { JobPhotos } from '../components/Photos'
 import HandoverPanel from '../components/Handover'
 import DnoPanel, { dnoSummary } from '../components/DnoPanel'
+import ScaffoldingPanel, { ScaffoldBadge } from '../components/ScaffoldingPanel'
 import JobTasks from '../components/JobTasks'
 import JobNotes from '../components/JobNotes'
 import { recentEasyPvProjects, clientMatch, easyPvDesign, SystemDesign as EasyPvSystemDesign } from './EasyPv'
@@ -807,6 +808,7 @@ export function InstallationDetails() {
   const { id } = useParams()
   const [tab, setTab] = useState('Overview')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const { data: install, loading, reload } = useFetch('/installations/' + id)
   const navigate = useNavigate()
   const [deleting, setDeleting] = useState(false)
@@ -858,6 +860,8 @@ export function InstallationDetails() {
 
   // This job's steps (they depend on what's being installed), then Completed.
   const products = normaliseProducts(install.products)
+  // Solar jobs need scaffolding; others only show it once it has been recorded.
+  const hasScaffolding = products.includes('solar') || Boolean(install.scaffolding?.scaffolder) || !['Not arranged', undefined].includes(install.scaffolding?.status)
   const panel = [...stepsFor(products), { key: COMPLETED, label: 'Completed' }]
   const quoteStep = panel.findIndex((step) => step.fromQuote)
   // Whether the step at `index` is done: Completed is the job's status, the quote step follows the quote.
@@ -941,6 +945,7 @@ export function InstallationDetails() {
       )}
 
       <Banner onDismiss={() => setError('')}>{error}</Banner>
+      <Banner kind="success" onDismiss={() => setNotice('')}>{notice}</Banner>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-4">
@@ -950,7 +955,7 @@ export function InstallationDetails() {
               <Badge>{install.status}</Badge>
             </div>
             <Tabs
-              tabs={[...(needsDesign(products) ? ['Overview', 'System'] : ['Overview']), 'Tasks', 'Compliance', ...(can('photos') ? ['Photos'] : []), 'Handover', 'Notes']}
+              tabs={[...(needsDesign(products) ? ['Overview', 'System'] : ['Overview']), 'Tasks', ...(hasScaffolding ? ['Scaffolding'] : []), 'Compliance', ...(can('photos') ? ['Photos'] : []), 'Handover', 'Notes']}
               active={tab}
               onChange={setTab}
             />
@@ -987,6 +992,12 @@ export function InstallationDetails() {
                     ))}
                   </Row>
                 )}
+                {hasScaffolding && (
+                  <Row label="Scaffolding">
+                    <button type="button" onClick={() => setTab('Scaffolding')} title="Open the Scaffolding tab"><ScaffoldBadge scaffolding={install.scaffolding} /></button>
+                    {install.scaffolding?.name && <span className="ml-1.5">{install.scaffolding.name}</span>}
+                  </Row>
+                )}
                 <Row label="Site">{install.site || '--'}</Row>
                 <Row label="Install Date">{shortDate(install.installDate)}</Row>
                 <Row label="Supply Type">{install.supplyType}</Row>
@@ -1021,6 +1032,10 @@ export function InstallationDetails() {
             )}
 
             {tab === 'Tasks' && <JobTasks install={install} engineers={engineerList.data?.items || []} canEdit={canEdit} />}
+
+            {tab === 'Scaffolding' && (
+              <div className="py-2"><ScaffoldingPanel install={install} canEdit={canEdit} canProgress={canProgress} onSaved={(note) => { setNotice(note); reload() }} /></div>
+            )}
 
             {tab === 'Compliance' && (
               <div className="space-y-4 py-2">

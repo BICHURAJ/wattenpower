@@ -5,11 +5,20 @@ import { PageHeader, Card, Badge, Tabs, Modal, Field, Banner, Loading, StatCard,
 import { useAuth } from '../auth'
 import { NoteLog } from '../components/JobNotes'
 import { ProductChips } from '../processes'
+import { ScaffoldBadge } from '../components/ScaffoldingPanel'
 
 // Operations > Subcontractors: the companies we bring in, their contacts,
 // certificates and insurance (with files), the jobs they're on, and notes.
 // What each trade needs and the compliance check are on the server
 // (server/src/subcontractorRules.js; lists from /subcontractors/config).
+//
+// Operations > Scaffolders is the same pages for the ones with the scaffolding
+// trade (the `scaffolders` prop): one record each, whichever page it's opened from.
+
+const SECTIONS = {
+  subcontractors: { base: '/subcontractors', title: 'Subcontractors', one: 'subcontractor', subtitle: "Companies we bring in, their certificates and insurance, and the jobs they're on" },
+  scaffolders: { base: '/scaffolders', title: 'Scaffolders', one: 'scaffolder', subtitle: 'Scaffolding companies, their certificates and insurance, and the jobs they\'re on' },
+}
 
 const COMPLIANCE = {
   compliant: { label: 'Compliant', tone: 'green' },
@@ -58,22 +67,23 @@ async function uploadFile(subId, file, extra = {}) {
 
 // --- List ----------------------------------------------------------------------------------
 
-export function SubcontractorsList() {
+export function SubcontractorsList({ scaffolders = false }) {
+  const section = SECTIONS[scaffolders ? 'scaffolders' : 'subcontractors']
   const { can } = useAuth()
   const navigate = useNavigate()
   const config = useConfig()
   const [q, setQ] = useState('')
-  const [trade, setTrade] = useState('All')
+  const [trade, setTrade] = useState(scaffolders ? 'scaffolding' : 'All')
   const [compliance, setCompliance] = useState('All')
   const [status, setStatus] = useState('Active')
   const [creating, setCreating] = useState(false)
   const { data, loading, error, reload } = useFetch('/subcontractors' + qs({ q, trade, compliance, status }))
-  const expiring = useFetch('/subcontractors/expiring?days=60')
+  const expiring = useFetch('/subcontractors/expiring' + qs({ days: 60, trade: scaffolders ? 'scaffolding' : '' }))
 
   const trades = config.data?.trades || {}
   const columns = [
     {
-      key: 'name', header: 'Subcontractor', render: (s) => (
+      key: 'name', header: scaffolders ? 'Scaffolder' : 'Subcontractor', render: (s) => (
         <span>
           <span className="font-medium text-slate-900">{s.name}</span>
           <span className="block text-xs text-slate-500">{(s.trades || []).map((t) => trades[t] || t).join(', ') || 'No trade set'}</span>
@@ -101,8 +111,8 @@ export function SubcontractorsList() {
 
   return (
     <>
-      <PageHeader title="Subcontractors" subtitle="Companies we bring in, their certificates and insurance, and the jobs they're on">
-        {can('subcontractors', 'create') && <button className="btn-primary" onClick={() => setCreating(true)}>+ Add subcontractor</button>}
+      <PageHeader title={section.title} subtitle={section.subtitle}>
+        {can('subcontractors', 'create') && <button className="btn-primary" onClick={() => setCreating(true)}>+ Add {section.one}</button>}
       </PageHeader>
       <Banner>{error}</Banner>
 
@@ -119,7 +129,7 @@ export function SubcontractorsList() {
           <ul className="divide-y divide-slate-100">
             {expiring.data.items.slice(0, 8).map((c) => (
               <li key={c.certificate} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <span><Link to={'/subcontractors/' + c.subcontractor._id} className="font-medium text-brand-600 hover:underline">{c.subcontractor.name}</Link> · {c.label}</span>
+                <span><Link to={section.base + '/' + c.subcontractor._id} className="font-medium text-brand-600 hover:underline">{c.subcontractor.name}</Link> · {c.label}</span>
                 <span className="flex items-center gap-2"><span className="text-slate-500">{shortDate(c.expiresAt)}</span><Badge tone={STATE[c.state].tone}>{STATE[c.state].label}</Badge></span>
               </li>
             ))}
@@ -130,18 +140,18 @@ export function SubcontractorsList() {
       <Card bodyClass="">
         <div className="flex flex-wrap gap-2 p-4 border-b border-slate-200">
           <SearchInput value={q} onChange={setQ} placeholder="Search name, contact, trade, area..." />
-          <Select value={trade} onChange={setTrade} options={[{ value: 'All', label: 'All trades' }, ...Object.entries(trades).map(([value, label]) => ({ value, label }))]} />
+          {!scaffolders && <Select value={trade} onChange={setTrade} options={[{ value: 'All', label: 'All trades' }, ...Object.entries(trades).map(([value, label]) => ({ value, label }))]} />}
           <Select value={compliance} onChange={setCompliance} options={[{ value: 'All', label: 'Any compliance' }, ...Object.entries(COMPLIANCE).map(([value, c]) => ({ value, label: c.label }))]} />
           <Select value={status} onChange={setStatus} options={[{ value: 'All', label: 'Any status' }, 'Active', 'On hold', 'Inactive']} />
         </div>
         {loading && !data ? <Loading /> : (
-          <Table columns={columns} rows={data?.items || []} empty="No subcontractors yet." onRowClick={(s) => navigate('/subcontractors/' + s._id)} />
+          <Table columns={columns} rows={data?.items || []} empty={'No ' + section.one + 's to show.'} onRowClick={(s) => navigate(section.base + '/' + s._id)} />
         )}
       </Card>
 
       {creating && config.data && (
-        <CompanyModal config={config.data} onClose={() => setCreating(false)}
-          onSaved={(sub) => { setCreating(false); reload(); navigate('/subcontractors/' + sub._id) }} />
+        <CompanyModal config={config.data} one={section.one} trades={scaffolders ? ['scaffolding'] : []} onClose={() => setCreating(false)}
+          onSaved={(sub) => { setCreating(false); reload(); navigate(section.base + '/' + sub._id) }} />
       )}
     </>
   )
@@ -149,9 +159,9 @@ export function SubcontractorsList() {
 
 // --- Company form ------------------------------------------------------------------------------
 
-function CompanyModal({ config, sub, onClose, onSaved }) {
+function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose, onSaved }) {
   const [form, setForm] = useState(() => ({
-    name: '', trades: [], companyNumber: '', vatNumber: '', address: '', postcode: '', website: '', email: '', phone: '',
+    name: '', trades, companyNumber: '', vatNumber: '', address: '', postcode: '', website: '', email: '', phone: '',
     areas: '', hasEmployees: false, status: 'Active', rating: '', dayRate: '', paymentTerms: '',
     ...(sub || {}),
   }))
@@ -171,7 +181,7 @@ function CompanyModal({ config, sub, onClose, onSaved }) {
   }
 
   return (
-    <Modal open onClose={onClose} title={sub ? 'Edit ' + sub.name : 'Add subcontractor'} width="max-w-2xl">
+    <Modal open onClose={onClose} title={sub ? 'Edit ' + sub.name : 'Add ' + one} width="max-w-2xl">
       <form onSubmit={save} className="space-y-4">
         <Banner onDismiss={() => setError('')}>{error}</Banner>
         <Field label="Company name" required><input className="input" value={form.name} onChange={set('name')} required /></Field>
@@ -208,7 +218,7 @@ function CompanyModal({ config, sub, onClose, onSaved }) {
         </label>
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" disabled={busy}>{busy ? 'Saving...' : sub ? 'Save' : 'Add subcontractor'}</button>
+          <button className="btn-primary" disabled={busy}>{busy ? 'Saving...' : sub ? 'Save' : 'Add ' + one}</button>
         </div>
       </form>
     </Modal>
@@ -217,7 +227,8 @@ function CompanyModal({ config, sub, onClose, onSaved }) {
 
 // --- Details -------------------------------------------------------------------------------------
 
-export function SubcontractorDetails() {
+export function SubcontractorDetails({ scaffolders = false }) {
+  const section = SECTIONS[scaffolders ? 'scaffolders' : 'subcontractors']
   const { id } = useParams()
   const navigate = useNavigate()
   const { can } = useAuth()
@@ -241,14 +252,14 @@ export function SubcontractorDetails() {
   }
   const approve = (approval) => run(() => api.post('/subcontractors/' + id + '/approval', { approval }), sub.name + ': ' + approval + '.')
   const remove = async () => {
-    if (!window.confirm('Delete ' + sub.name + ' with their contacts, certificates and files? This cannot be undone.')) return
-    try { await api.del('/subcontractors/' + id); navigate('/subcontractors') } catch (err) { setActionError(err.message) }
+    if (!window.confirm('Delete ' + sub.name + ' with their contacts, certificates and files?' + (scaffolders ? ' They’re removed from Subcontractors too.' : '') + ' This cannot be undone.')) return
+    try { await api.del('/subcontractors/' + id); navigate(section.base) } catch (err) { setActionError(err.message) }
   }
 
   return (
     <>
       <PageHeader title={sub.name} subtitle={(sub.trades || []).map((t) => cfg.trades[t]).join(' · ') || 'Subcontractor'}>
-        <Link to="/subcontractors" className="btn-secondary">Back</Link>
+        <Link to={section.base} className="btn-secondary">Back</Link>
         {canEdit && <button className="btn-secondary" onClick={() => setEditing(true)}>Edit</button>}
         {can('subcontractorApproval', 'update') && sub.approval !== 'Approved' && <button className="btn-primary" onClick={() => approve('Approved')}>Approve</button>}
         {can('subcontractorApproval', 'update') && sub.approval === 'Approved' && <button className="btn-secondary" onClick={() => approve('Pending')}>Withdraw approval</button>}
@@ -611,6 +622,7 @@ function Jobs({ sub, canEdit, onChanged }) {
           { key: 'client', header: 'Client' },
           { key: 'products', header: 'Installing', render: (j) => <ProductChips products={j.products} size="xs" /> },
           { key: 'work', header: 'Their work', render: (j) => j.work || '--' },
+          ...(sub.jobs.some((j) => j.scaffolding) ? [{ key: 'scaffolding', header: 'Scaffolding', render: (j) => (j.scaffolding ? <ScaffoldBadge scaffolding={j.scaffolding} /> : '--') }] : []),
           { key: 'installDate', header: 'Date', render: (j) => (j.installDate ? shortDate(j.installDate) : '--') },
           { key: 'status', header: 'Status', render: (j) => <Badge>{j.status}</Badge> },
           ...(canEdit ? [{ key: 'actions', header: '', render: (j) => <button className="text-red-600 text-sm hover:underline" onClick={() => unassign(j)}>Take off job</button> }] : []),
