@@ -170,8 +170,9 @@ All endpoints are under `/api` and need a bearer token except where noted.
 | GET/POST | `/installations/:id/certification` | The electrical certificate |
 | POST | `/grants/:id/submit` | Submit the OLEV claim |
 | GET/POST/PUT/DELETE | `/works-orders` | Works orders: list, draft for a job, edit, delete a draft |
-| GET | `/works-orders/:id/document` | The works order as a Word file |
+| GET | `/works-orders/:id/document` | The works order as a Word file, or `?format=pdf` for a PDF |
 | POST | `/works-orders/:id/send`, `/accept`, `/revise`, `/cancel`, `/fill`, `/design` | Email it through Gmail (signed by the sender on first issue), record a signed paper copy, revise, cancel, fill blanks from the job, retake the system design |
+| POST/DELETE | `/works-orders/:id/sign`, POST `/sign-in-person` | Sign or unsign a draft for Watten Power; the subcontractor signs in person (accepts it) |
 | GET/POST | `/public/works-orders/:token`, `/document`, `/sign` | No sign-in: the subcontractor's signing link. View, download, and sign to accept (rate limited) |
 | GET | `/easy-pv/status` | Whether Easy-PV is set up |
 | POST | `/easy-pv/projects/list` | Easy-PV projects created between `start` and `end` |
@@ -211,6 +212,14 @@ in its blank cells. The fields are listed in `server/src/worksOrder.js`.
 "System and products" follows the job's system design while the order is a
 draft, except for details typed in by hand.
 
+**PDF.** "Download PDF" (on the works order page and the signing page) turns
+the filled-in Word file into a PDF with LibreOffice, so it matches the
+template. The Docker image installs LibreOffice. Running the server any other
+way, install LibreOffice yourself, or set `SOFFICE_PATH` to its `soffice`
+program. On Windows without LibreOffice, Microsoft Word is used if it's
+installed. Without either, "Download PDF" says so, and the Word file still
+works. Emails still attach the Word file.
+
 **E-signatures.** Whoever sends a works order first signs it on screen (draw,
 or type a name). The email ends with a private link,
 `<APP_URL>/sign/works-order/<token>`, where the subcontractor reviews it, signs
@@ -221,7 +230,7 @@ server keeps the signer's name, the time, IP address and browser, and, for
 acceptance, a SHA-256 hash of the document they were sent. Only a hash of the
 link is stored. A link works for 30 days. Sending the order again makes a new
 link and the old one stops working. Revising or cancelling the order also
-closes the link. "Record signed copy" is still there for paper signatures. Set
+closes the link. Section 9 on the works order page also has signing buttons. **Sign** signs a draft ahead of time: it goes out when the same person sends the order, and any change to the details clears it. **Sign in person** lets the subcontractor sign on a staff device, which accepts the order and records who was with them. "Record signed copy" is still there for paper signatures. Set
 `APP_URL` to the web app's address. Without it the link uses the first
 `CORS_ALLOWED_ORIGINS` entry.
 

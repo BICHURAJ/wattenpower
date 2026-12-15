@@ -30,6 +30,9 @@ const SignatureSchema = new mongoose.Schema({
   userAgent: String,
   email: String, // the issuer's login email; for acceptance, the address the link was sent to
   documentHash: String, // acceptance: sha256 of the document they were sent
+  userId: mongoose.Schema.Types.ObjectId, // issue: the signed-in user who signed
+  contentHash: String, // issue, signed on a draft: the details signed (contentHash in worksOrderSigning.js)
+  witnessedBy: String, // acceptance signed in person on a staff device: who handed it over
 }, { _id: false })
 
 const WorksOrderSchema = new mongoose.Schema({
@@ -50,7 +53,7 @@ const WorksOrderSchema = new mongoose.Schema({
   issuedBy: String,
   acceptedAt: Date,
   acceptedName: String, // who signed for the subcontractor
-  issueSignature: SignatureSchema, // ours, given when it's first sent
+  issueSignature: SignatureSchema, // ours: given on the draft (section 9) or when it's first sent
   acceptSignature: SignatureSchema, // the subcontractor's, signed online (routes/publicWorksOrders.js)
   issuedHash: String, // sha256 of the document last emailed
   // The private "review and sign" link in the email. Only its hash is kept;

@@ -117,12 +117,13 @@ test('signatures are printed in the "Signed" boxes, as pictures, only when given
   assert.ok(!Object.keys(unsigned).some((k) => k.includes('signature')))
 
   const issued = { ...signatureImage(dataUrl(png(600, 150))), at: new Date('2026-12-15T10:30:00Z') }
-  const accepted = { ...signatureImage(dataUrl(png(100, 400))), at: new Date('2026-12-16T09:00:00Z') }
+  const accepted = { ...signatureImage(dataUrl(png(100, 400))), at: new Date('2026-12-16T09:00:00Z'), name: 'Bob <Roof>' }
   const files = unzipSync(new Uint8Array(worksOrderDocx({ issuedName: 'Ann <A&B>' }, { issued, accepted })))
   const body = strFromU8(files['word/document.xml'])
   assert.equal(body.split('<w:drawing>').length - 1, 2)
   assert.ok(body.indexOf('r:embed="rIdSig1"') < body.indexOf('r:embed="rIdSig2"')) // ours first, then theirs
-  assert.ok(body.includes('Signed electronically 15/12/2026, 10:30'))
+  assert.ok(body.includes('Signed electronically 15/12/2026, 10:30')) // no name given
+  assert.ok(body.includes('Signed electronically by Bob &lt;Roof&gt;, 16/12/2026, 09:00'))
   assert.ok(body.includes('Ann &lt;A&amp;B&gt;'))
   assert.ok(!body.includes('{{'))
   assert.deepEqual(Buffer.from(files['word/media/signature-issued.png']), issued.image)

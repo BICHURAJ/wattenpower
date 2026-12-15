@@ -2,8 +2,7 @@ import express from 'express'
 import WorksOrder from '../models/WorksOrder.js'
 import Activity from '../models/Activity.js'
 import { SECTIONS, printedSections, signatureImage } from '../worksOrder.js'
-import { DOCX, allFields, fileName, isSignToken, orderDocx, sha256, signerDetails } from '../worksOrderSigning.js'
-import { gmailReady, isEmail, sendMail } from '../gmail.js'
+import { allFields, emailSignedCopy, isSignToken, sendDocument, sha256, signerDetails } from '../worksOrderSigning.js'
 import { rateLimit } from '../middleware/rateLimit.js'
 
 // The subcontractor's side of a works order (client/src/pages/SignWorksOrder.jsx):
@@ -49,7 +48,7 @@ function summary(order) {
     // Section 9, as on the document (signed* = there's a signature picture).
     issue: {
       section: SECTIONS.length + 1, // its number on the document
-      issuedName: order.issuedBy, issuedAt: order.issuedAt, issuedSigned: Boolean(order.issueSignature?.image?.length),
+      issuedName: order.issuedBy, issuedAt: order.issueSignature?.at || order.issuedAt, issuedSigned: Boolean(order.issueSignature?.image?.length),
       acceptedName: order.acceptedName || '', acceptedAt: order.acceptedAt || null, acceptedSigned: Boolean(order.acceptSignature?.image?.length),
     },
     sections: printedSections(fields),
@@ -67,8 +66,7 @@ router.get('/:token/document', async (req, res, next) => {
   try {
     const order = await byToken(req, res)
     if (!order) return
-    res.set('Content-Disposition', 'attachment; filename="' + fileName(order) + '"')
-    res.type(DOCX).send(orderDocx(order))
+    await sendDocument(req, res, order) // ?format=pdf for a PDF
   } catch (err) { next(err) }
 })
 
@@ -112,20 +110,8 @@ router.post('/:token/sign', async (req, res, next) => {
       by: name,
     })
 
-    // A signed copy for them and for whoever issued it. If this fails, it's still accepted.
-    const to = signed.signToken?.to
-    if (gmailReady() && isEmail(to)) {
-      const cc = isEmail(signed.issueSignature?.email) ? signed.issueSignature.email : ''
-      await sendMail({
-        to,
-        cc,
-        replyTo: cc,
-        subject: 'Signed: Works Order ' + signed.displayNo + ' – Watten Power',
-        text: 'Thank you, ' + name + '.\n\nWorks Order ' + signed.displayNo + ' was signed online on ' + now.toLocaleString('en-GB', { timeZone: 'Europe/London' }) +
-          '. The signed copy is attached for your records.\n\nKind regards,\nWatten Power',
-        attachments: [{ name: fileName(signed), contentType: DOCX, data: orderDocx(signed) }],
-      }).catch((err) => console.error('[works order] signed copy not emailed:', err.message))
-    }
+    // A signed copy for them and for whoever issued it.
+    await emailSignedCopy(signed, { name, how: 'online' })
     res.json(summary(signed))
   } catch (err) { next(err) }
 })

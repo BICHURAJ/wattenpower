@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import { getConfig } from './config.js'
 import { worksOrderDocx } from './worksOrder.js'
+import { gmailReady, isEmail, sendMail } from './gmail.js'
+import { docxToPdf } from './pdf.js'
 
 // Works order e-signatures. We sign when it's first sent (routes/worksOrders.js);
 // the email carries a private link where the subcontractor reviews and signs it
@@ -12,26 +14,50 @@ export const SIGN_DAYS = 30
 
 export const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
 export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex')
-export const fileName = (order) => 'Works Order ' + order.displayNo + '.docx'
+export const fileName = (order, ext = 'docx') => 'Works Order ' + order.displayNo + '.' + ext
 
-/** The fields for the document, with the ones the app fills in itself. */
-export const allFields = (order, issued = {}) => ({
-  ...Object.fromEntries(order.fields),
-  orderNo: order.displayNo,
-  subcontractorName: order.subcontractorName,
-  dateIssued: day(issued.at || order.issuedAt),
-  issuedName: issued.by || order.issuedBy,
-  acceptedName: order.acceptedName,
-  acceptedDate: day(order.acceptedAt),
-})
+/** Our signature as it stands: given while sending, else on the order (on a draft, only while the details are as signed). */
+const ourSignature = (order, issued = {}) => issued.signature || (order.status === 'Draft' ? draftSignature(order) : order.issueSignature)
+
+/**
+ * The fields for the document, with the ones the app fills in itself. Section
+ * 9's name and date for Watten Power come from the signature, so a draft that's
+ * been signed shows them before it's sent.
+ */
+export function allFields(order, issued = {}) {
+  const sig = ourSignature(order, issued)
+  const issuedAt = issued.at || order.issuedAt
+  return {
+    ...Object.fromEntries(order.fields),
+    orderNo: order.displayNo,
+    subcontractorName: order.subcontractorName,
+    dateIssued: day(issuedAt),
+    issuedName: issued.by || order.issuedBy || sig?.name || '',
+    issueDate: day(sig?.at || issuedAt),
+    acceptedName: order.acceptedName,
+    acceptedDate: day(order.acceptedAt),
+  }
+}
 
 /** The Word document as it stands, signatures included. `issued` overrides who issued it and with what signature (while sending). */
 export function orderDocx(order, issued = {}) {
   const image = (sig) => (sig?.image?.length ? sig : null)
   return worksOrderDocx(allFields(order, issued), {
-    issued: image(issued.signature || order.issueSignature),
+    issued: image(ourSignature(order, issued)),
     accepted: image(order.acceptSignature),
   })
+}
+
+/** Answers with the document as it stands: Word, or PDF with ?format=pdf. */
+export async function sendDocument(req, res, order) {
+  const docx = orderDocx(order)
+  if (req.query.format === 'pdf') {
+    const pdf = await docxToPdf(docx)
+    res.set('Content-Disposition', 'attachment; filename="' + fileName(order, 'pdf') + '"')
+    return res.type('pdf').send(pdf)
+  }
+  res.set('Content-Disposition', 'attachment; filename="' + fileName(order) + '"')
+  res.type(DOCX).send(docx)
 }
 
 /** Signing links are 32 random bytes, base64url. */
@@ -50,8 +76,49 @@ export function appUrl() {
 
 export const signUrl = (base, token) => base + '/sign/works-order/' + token
 
+/**
+ * What a signature on a draft vouches for: the details, who it's for and the
+ * revision. If any of them changes afterwards, the signature no longer counts.
+ */
+export function contentHash(order) {
+  const fields = Object.fromEntries([...order.fields.entries()].filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b)))
+  return sha256(JSON.stringify({ fields, subcontractor: String(order.subcontractor || ''), contact: String(order.contact || ''), revision: order.revision }))
+}
+
+/** Our signature on a draft, if it still counts: the details haven't changed since. */
+export const draftSignature = (order) => {
+  const sig = order.issueSignature
+  return sig?.image?.length && sig.contentHash === contentHash(order) ? sig : null
+}
+
 /** What the web app may see of a signature: never the image, IP or browser. */
-export const signatureSummary = (sig) => (sig?.at ? { name: sig.name, at: sig.at, online: true } : null)
+export const signatureSummary = (sig, order) => (sig?.at
+  ? {
+      name: sig.name,
+      at: sig.at,
+      online: true,
+      ...(sig.userId ? { userId: String(sig.userId) } : {}),
+      ...(sig.witnessedBy ? { witnessedBy: sig.witnessedBy } : {}),
+      // On a draft: the details have changed since, so it must be signed again.
+      ...(order?.status === 'Draft' ? { stale: !draftSignature(order) } : {}),
+    }
+  : null)
+
+/** Emails the signed works order to the subcontractor, copied to whoever issued it. Never throws: it's accepted either way. */
+export async function emailSignedCopy(order, { name, how }) {
+  const to = order.signToken?.to || order.emails.at(-1)?.to
+  if (!gmailReady() || !isEmail(to)) return
+  const cc = isEmail(order.issueSignature?.email) ? order.issueSignature.email : ''
+  await sendMail({
+    to,
+    cc,
+    replyTo: cc,
+    subject: 'Signed: Works Order ' + order.displayNo + ' – Watten Power',
+    text: 'Thank you, ' + name + '.\n\nWorks Order ' + order.displayNo + ' was signed ' + how + ' on ' + order.acceptedAt.toLocaleString('en-GB', { timeZone: 'Europe/London' }) +
+      '. The signed copy is attached for your records.\n\nKind regards,\nWatten Power',
+    attachments: [{ name: fileName(order), contentType: DOCX, data: orderDocx(order) }],
+  }).catch((err) => console.error('[works order] signed copy not emailed:', err.message))
+}
 
 /** The request's details for the record of who signed. */
 export const signerDetails = (req) => ({

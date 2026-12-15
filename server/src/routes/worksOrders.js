@@ -7,7 +7,7 @@ import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
 import { compliance } from '../subcontractorRules.js'
 import { SECTIONS, cleanFields, contactOf, missingFields, signatureImage, subcontractorFields, supervisorFor } from '../worksOrder.js'
-import { DOCX, appUrl, fileName, newSignToken, orderDocx, sha256, signUrl, signatureSummary, signerDetails, SIGN_DAYS } from '../worksOrderSigning.js'
+import { DOCX, appUrl, sendDocument, contentHash, draftSignature, emailSignedCopy, fileName, newSignToken, orderDocx, sha256, signUrl, signatureSummary, signerDetails, SIGN_DAYS } from '../worksOrderSigning.js'
 import { createWorksOrder, jobFields, syncDesign } from '../worksOrderService.js'
 import { gmailReady, isEmail, sendMail } from '../gmail.js'
 
@@ -45,7 +45,7 @@ async function view(order) {
   return {
     ...plain,
     displayNo: order.displayNo,
-    signatures: { issued: signatureSummary(issueSignature), accepted: signatureSummary(acceptSignature) },
+    signatures: { issued: signatureSummary(issueSignature, order), accepted: signatureSummary(acceptSignature, order) },
     // The link in the last email, while it can still be used.
     signLink: order.status === 'Issued' && signToken?.expiresAt > new Date() ? { to: signToken.to, expiresAt: signToken.expiresAt } : null,
     eSign: online,
@@ -183,13 +183,13 @@ router.post('/:id/design', async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
+// The works order as it stands: Word, or ?format=pdf.
 router.get('/:id/document', async (req, res, next) => {
   try {
     const order = await load(req, res)
     if (!order) return
     await syncDesign(order)
-    res.set('Content-Disposition', 'attachment; filename="' + fileName(order) + '"')
-    res.type(DOCX).send(orderDocx(order))
+    await sendDocument(req, res, order)
   } catch (err) { next(err) }
 })
 
@@ -204,8 +204,67 @@ router.get('/:id/signatures/:kind', async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
+const readName = (v) => String(v || '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) // eslint-disable-line no-control-regex
+
+// Sign a draft for Watten Power (section 9): { signature }. It goes out with
+// the works order when it's sent, if the details are still as signed and the
+// same person sends it.
+router.post('/:id/sign', async (req, res, next) => {
+  try {
+    const order = await load(req, res)
+    if (!order || !draftOnly(order, res)) return
+    const signature = signatureImage(req.body?.signature)
+    if (!signature) return res.status(400).json({ error: 'Sign in the box (or type your signature) first.' })
+    await syncDesign(order)
+    order.issueSignature = { name: req.user.name, at: new Date(), ...signature, ...signerDetails(req), email: req.user.email, userId: req.user._id, contentHash: contentHash(order) }
+    await order.save()
+    res.json(await view(order))
+  } catch (err) { next(err) }
+})
+
+router.delete('/:id/sign', async (req, res, next) => {
+  try {
+    const order = await load(req, res)
+    if (!order || !draftOnly(order, res)) return
+    order.issueSignature = undefined
+    await order.save()
+    res.json(await view(order))
+  } catch (err) { next(err) }
+})
+
+// The subcontractor signs on this device, in front of us (section 9): { name, signature, agree: true }. That accepts it.
+router.post('/:id/sign-in-person', async (req, res, next) => {
+  try {
+    const order = await load(req, res)
+    if (!order) return
+    if (order.status !== 'Issued') return res.status(409).json({ error: 'Only an issued works order can be accepted.' })
+    const name = readName(req.body?.name)
+    if (name.length < 2) return res.status(400).json({ error: 'Enter the full name of the person signing.' })
+    if (req.body.agree !== true) return res.status(400).json({ error: 'They need to tick the box to confirm they accept the works order.' })
+    const signature = signatureImage(req.body.signature)
+    if (!signature) return res.status(400).json({ error: 'Sign in the box (or type the signature) first.' })
+    const now = new Date()
+    const acceptSignature = { name, at: now, ...signature, ...signerDetails(req), documentHash: order.issuedHash, witnessedBy: req.user.name }
+    const signed = await WorksOrder.findOneAndUpdate(
+      { _id: order._id, status: 'Issued', updatedAt: order.updatedAt },
+      { $set: { status: 'Accepted', acceptedName: name, acceptedAt: now, acceptSignature }, $unset: { signToken: 1 } },
+      { new: true },
+    )
+    if (!signed) return res.status(409).json({ error: 'This works order has just changed. Reload it.' })
+    await Activity.create({
+      type: 'installation',
+      text: 'Works order ' + signed.displayNo + ' accepted by ' + signed.subcontractorName + ' (signed in person by ' + name + ')',
+      refId: signed.installation,
+      by: req.user.name,
+    })
+    await emailSignedCopy(signed, { name, how: 'in person' })
+    res.json(await view(signed))
+  } catch (err) { next(err) }
+})
+
 // Email it through Gmail: { to, cc, subject, message, signature }. Sending a
-// draft issues it, signed by the sender (signature: a PNG data URL); an issued
+// draft issues it, signed by the sender (signature: a PNG data URL, or their
+// signature already on the draft from POST /:id/sign); an issued
 // one can be sent again as it was. Until it's accepted, the email ends with a
 // new private link to review and sign it online (the last email's link
 // replaces any before). A subcontractor who isn't compliant is refused unless
@@ -233,8 +292,15 @@ router.post('/:id/send', async (req, res, next) => {
     let warning = ''
     let signature = null
     if (first) {
-      signature = signatureImage(b.signature)
-      if (!signature) return res.status(400).json({ error: 'Sign the works order before sending it.' })
+      if (b.signature) {
+        signature = signatureImage(b.signature)
+        if (!signature) return res.status(400).json({ error: 'Sign the works order before sending it.' })
+      } else {
+        // Signed on the draft: by the sender, on these details.
+        const own = draftSignature(order)
+        if (!own || String(own.userId) !== String(req.user._id)) return res.status(400).json({ error: 'Sign the works order before sending it.' })
+        signature = own
+      }
       const missing = missingFields(Object.fromEntries(order.fields))
       const sub = order.subcontractor ? await Subcontractor.findById(order.subcontractor).lean() : null
       if (!sub) missing.unshift('Subcontractor')
@@ -258,7 +324,8 @@ router.post('/:id/send', async (req, res, next) => {
     )
     if (!claimed) return res.status(409).json({ error: 'This works order is being sent or has just changed. Reload it and check before trying again.' })
 
-    const issueSignature = signature && { name: req.user.name, at: now, ...signature, ...signerDetails(req), email: req.user.email }
+    const issueSignature = signature === order.issueSignature ? order.issueSignature.toObject()
+      : signature && { name: req.user.name, at: now, ...signature, ...signerDetails(req), email: req.user.email, userId: req.user._id }
     const data = orderDocx(claimed, first ? { at: now, by: req.user.name, signature: issueSignature } : {})
     // Until it's accepted, a link to review and sign it online.
     const base = claimed.status !== 'Accepted' && appUrl()

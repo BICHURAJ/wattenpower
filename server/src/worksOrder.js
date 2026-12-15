@@ -23,6 +23,7 @@ export const SECTIONS = [
       { key: 'orderNo', auto: true }, { key: 'dateIssued', type: 'date', auto: true },
       { key: 'subcontractorName', auto: true }, { key: 'issuedName', auto: true },
       { key: 'acceptedName', auto: true }, { key: 'acceptedDate', type: 'date', auto: true },
+      { key: 'issueDate', type: 'date', auto: true }, // section 9: when Watten Power signed (else issued)
       { key: 'companyNo', label: 'Subcontractor company no.' },
       { key: 'contactName', label: 'Subcontractor contact' },
       { key: 'contactDetails', label: 'Their phone / email' },
@@ -34,7 +35,6 @@ export const SECTIONS = [
     title: 'Client and site',
     fields: [
       { key: 'clientName', label: 'Client name', required: true },
-      { key: 'clientPhone', label: 'Client phone' },
       { key: 'siteAddress', label: 'Site address and postcode', type: 'textarea', required: true },
       { key: 'propertyType', label: 'Property type' },
       { key: 'storeys', label: 'Storeys' },
@@ -212,7 +212,6 @@ export function fieldsFromJob({ job, client, quote, survey, user }) {
     wpContact: user?.name,
     wpDetails: user?.email,
     clientName: client?.name,
-    clientPhone: client?.phone,
     siteAddress: ownAddress ? join([job.address, job.postcode], ', ') : join([client?.address, client?.postcode], ', '),
     propertyType: a.propertyType,
     roofType: solar ? a.roofType : '',
@@ -301,7 +300,8 @@ function drawing(kind, { width, height }) {
 /**
  * The filled-in works order as a .docx Buffer. `fields` includes the auto ones
  * (orderNo, dateIssued...). `signatures`: { issued, accepted }, each
- * { image (PNG Buffer), width, height, at } -- printed in the "Signed" boxes.
+ * { image (PNG Buffer), width, height, at, name } -- printed in the "Signed" boxes,
+ * with "Signed electronically by <name>, <date and time>" under each.
  */
 export function worksOrderDocx(fields, signatures = {}) {
   template = template || unzipSync(new Uint8Array(readFileSync(TEMPLATE)))
@@ -318,7 +318,7 @@ export function worksOrderDocx(fields, signatures = {}) {
         rels.push('<Relationship Id="rIdSig' + SIG_KINDS[sigKind] + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/signature-' + sigKind + '.png"/>')
         // The marker's run holds the picture; the note goes in a smaller run after it.
         return '</w:t>' + drawing(sigKind, sig) + '</w:r><w:r><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:color w:val="555555"/><w:sz w:val="14"/></w:rPr>' +
-          '<w:br/><w:t xml:space="preserve">' + xml('Signed electronically ' + signedAt(sig.at))
+          '<w:br/><w:t xml:space="preserve">' + xml('Signed electronically ' + (sig.name ? 'by ' + sig.name + ', ' : '') + signedAt(sig.at))
       }
       return xml(printed(key, fields)).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">')
     })

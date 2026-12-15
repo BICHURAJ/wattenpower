@@ -29,17 +29,19 @@ export default function SignWorksOrder() {
     }).catch((err) => setLoadError(err.message))
   }, [path])
 
-  const download = async () => {
-    setBusy('download')
-    setError('')
+  const [downloadError, setDownloadError] = useState('')
+  // format: 'pdf' or 'docx' (Word)
+  const download = async (format) => {
+    setBusy('download-' + format)
+    setDownloadError('')
     try {
-      const blob = await api.public.blob(path + '/document')
+      const blob = await api.public.blob(path + '/document' + (format === 'pdf' ? '?format=pdf' : ''))
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = 'Works Order ' + order.displayNo + '.docx'
+      a.download = 'Works Order ' + order.displayNo + '.' + format
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-    } catch (err) { setError(err.message) } finally { setBusy('') }
+    } catch (err) { setDownloadError(err.message) } finally { setBusy('') }
   }
 
   const sign = async (e) => {
@@ -64,12 +66,16 @@ export default function SignWorksOrder() {
         ) : !order ? <Loading /> : (
           <div className="space-y-4">
             <Card title={'Works Order ' + order.displayNo} action={
-              <button type="button" className="btn-secondary text-xs px-2.5 py-1" onClick={download} disabled={Boolean(busy)}>{busy === 'download' ? 'Preparing...' : 'Download Word file'}</button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="btn-secondary text-xs px-2.5 py-1" onClick={() => download('pdf')} disabled={Boolean(busy)}>{busy === 'download-pdf' ? 'Making PDF...' : 'Download PDF'}</button>
+                <button type="button" className="btn-secondary text-xs px-2.5 py-1" onClick={() => download('docx')} disabled={Boolean(busy)}>{busy === 'download-docx' ? 'Preparing...' : 'Download Word file'}</button>
+              </div>
             }>
+              {downloadError && <div className="mb-3"><Banner onDismiss={() => setDownloadError('')}>{downloadError}</Banner></div>}
               {order.accepted ? (
                 <div className="rounded-lg bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
                   <p className="font-semibold">{justSigned ? 'Thank you. The works order is signed and accepted.' : 'This works order has been signed and accepted.'}</p>
-                  <p className="mt-1">Signed by {order.accepted.name} on {when(order.accepted.at)}.{justSigned ? ' A signed copy is on its way by email, and you can download it above.' : ''}</p>
+                  <p className="mt-1">Signed by {order.accepted.name} on {when(order.accepted.at)}.{justSigned ? ' A signed copy is on its way by email, and you can download it above (PDF or Word).' : ''}</p>
                 </div>
               ) : (
                 <p className="text-sm text-slate-600">

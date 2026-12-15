@@ -4,6 +4,10 @@ FROM node:20-alpine
 
 WORKDIR /app
 
+# LibreOffice turns works orders into PDFs (src/pdf.js). Carlito has the same
+# letter widths as Calibri, the template's font, so the layout matches Word.
+RUN apk add --no-cache libreoffice-writer font-carlito font-dejavu
+
 # Dependencies first, so code changes don't reinstall them.
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force

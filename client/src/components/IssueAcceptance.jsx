@@ -29,7 +29,7 @@ function SignatureImage({ load, alt }) {
 }
 
 /**
- * party: { name, at, signed (has a picture), note (shown when there's no picture), action }
+ * party: { name, at, signed (has a picture), note, action (buttons) }
  * loadImage(kind): Promise<Blob> for kind 'issued' | 'accepted'.
  */
 function Party({ heading, tone, party, kind, loadImage }) {
@@ -49,11 +49,13 @@ function Party({ heading, tone, party, kind, loadImage }) {
               <>
                 <SignatureImage key={String(party.at)} load={load} alt={'Signature of ' + party.name} />
                 <span className="mt-1 block text-[11px] text-slate-500">Signed electronically {time(party.at)}</span>
+                {party.note && <p className="mt-1.5 text-xs text-slate-500">{party.note}</p>}
+                {party.action && <div className="mt-2">{party.action}</div>}
               </>
             ) : (
               <div className="space-y-2">
                 {party.note && <p className="text-xs text-slate-500">{party.note}</p>}
-                {party.action}
+                {party.action && <div>{party.action}</div>}
               </div>
             )}
           </dd>
