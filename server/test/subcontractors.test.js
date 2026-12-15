@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compliance, certsNeeded, certState } from '../src/subcontractorRules.js'
+import { compliance, certsNeeded, certState, TRADES, TRADE_CERTS } from '../src/subcontractorRules.js'
 
 const NOW = new Date('2026-12-01').getTime()
 const days = (n) => new Date(NOW + n * 86400000)
@@ -39,4 +39,9 @@ test('compliance needs approval and every required certificate in date', () => {
   assert.equal(compliance(renewed, NOW).status, 'compliant')
   // A missing recommended certificate is only a warning.
   assert.ok(compliance(sub, NOW).warnings.some((w) => /CSCS/.test(w)))
+})
+
+test('every trade has its certificate rules', () => {
+  assert.deepEqual(Object.keys(TRADE_CERTS).sort(), Object.keys(TRADES).sort())
+  assert.equal(TRADES.technicalSupervisor, 'Technical supervisor')
 })

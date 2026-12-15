@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { unzipSync, strFromU8 } from 'fflate'
-import { FIELDS, SECTIONS, cleanFields, designChanges, designFields, fieldsFromJob, missingFields, supervisorFor, worksOrderDocx } from '../src/worksOrder.js'
+import { deflateSync } from 'node:zlib'
+import { FIELDS, SECTIONS, cleanFields, designChanges, designFields, fieldsFromJob, missingFields, printedSections, signatureImage, supervisorFor, worksOrderDocx } from '../src/worksOrder.js'
+import { isSignToken, newSignToken, sha256 } from '../src/worksOrderSigning.js'
 import { buildMessage, isEmail } from '../src/gmail.js'
 
 const documentXml = (fields) => strFromU8(unzipSync(new Uint8Array(worksOrderDocx(fields)))['word/document.xml'])
@@ -77,4 +79,81 @@ test('the technical supervisor comes from the subcontractor, unless one was type
   assert.equal(supervisorFor('Sue', { from: a, to: b, engineer: 'Eng' }), 'Eng')
   assert.equal(supervisorFor('Sue', { from: a, to: null }), '')
   assert.equal(supervisorFor('Typed', { from: a, to: b, engineer: 'Eng' }), 'Typed')
+})
+
+// A real (blank, white) PNG, as the signature pad sends.
+function png(width, height) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+  const crc = (buf) => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc(body), body.length + 4)
+    return out
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 2
+  const rows = Buffer.alloc((width * 3 + 1) * height, 255)
+  for (let y = 0; y < height; y++) rows[y * (width * 3 + 1)] = 0
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+const dataUrl = (buf) => 'data:image/png;base64,' + buf.toString('base64')
+
+test('a signature must be a small PNG of a sensible size', () => {
+  const ok = signatureImage(dataUrl(png(400, 120)))
+  assert.equal(ok.width, 400)
+  assert.equal(ok.height, 120)
+  for (const bad of [
+    '', null, 'not a data url', 'data:image/jpeg;base64,' + png(40, 40).toString('base64'),
+    dataUrl(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), // not a PNG
+    dataUrl(png(3000, 100)), dataUrl(png(5, 5)), // too big / too small
+    dataUrl(Buffer.concat([png(40, 40), Buffer.alloc(200 * 1024)])), // too many bytes
+  ]) assert.equal(signatureImage(bad), null, String(bad).slice(0, 40))
+})
+
+test('signatures are printed in the "Signed" boxes, as pictures, only when given', () => {
+  const unsigned = unzipSync(new Uint8Array(worksOrderDocx({})))
+  assert.ok(!strFromU8(unsigned['word/document.xml']).includes('<w:drawing>'))
+  assert.ok(!Object.keys(unsigned).some((k) => k.includes('signature')))
+
+  const issued = { ...signatureImage(dataUrl(png(600, 150))), at: new Date('2026-12-15T10:30:00Z') }
+  const accepted = { ...signatureImage(dataUrl(png(100, 400))), at: new Date('2026-12-16T09:00:00Z') }
+  const files = unzipSync(new Uint8Array(worksOrderDocx({ issuedName: 'Ann <A&B>' }, { issued, accepted })))
+  const body = strFromU8(files['word/document.xml'])
+  assert.equal(body.split('<w:drawing>').length - 1, 2)
+  assert.ok(body.indexOf('r:embed="rIdSig1"') < body.indexOf('r:embed="rIdSig2"')) // ours first, then theirs
+  assert.ok(body.includes('Signed electronically 15/12/2026, 10:30'))
+  assert.ok(body.includes('Ann &lt;A&amp;B&gt;'))
+  assert.ok(!body.includes('{{'))
+  assert.deepEqual(Buffer.from(files['word/media/signature-issued.png']), issued.image)
+  assert.ok(strFromU8(files['word/_rels/document.xml.rels']).includes('Target="media/signature-accepted.png"'))
+  assert.ok(strFromU8(files['[Content_Types].xml']).includes('Extension="png"'))
+  // A tall signature is kept to the box: 0.5in high at most, 2.2in wide at most.
+  for (const [, cx, cy] of body.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g)) {
+    assert.ok(Number(cx) <= 2.2 * 914400 && Number(cy) <= 0.5 * 914400 + 1)
+  }
+  // Typed text that looks like a marker stays text.
+  assert.ok(documentXml({ description: '{{sig:issued}}' }).includes('{{sig:issued}}'))
+})
+
+test('the signing page shows the form as printed', () => {
+  const sections = printedSections({ clientName: 'Jo', workSolar: 'yes', panelsModel: 'Aiko 450', panelsBy: 'wp', price: '1000', startDate: '2026-12-25' })
+  const rows = Object.fromEntries(sections.flatMap((s) => s.rows.map((r) => [r.label, r.value])))
+  assert.equal(rows['Client name'], 'Jo')
+  assert.equal(rows['Solar PV roof installation'], 'Yes')
+  assert.equal(rows['Solar PV panels – make and model'], 'Aiko 450')
+  assert.equal(rows['Solar PV panels – supplied by'], 'Watten Power')
+  assert.equal(rows['Agreed price £ (excl. VAT)'], '£1,000.00')
+  assert.equal(rows['Start date'], '25/12/2026')
+  assert.ok(sections.every((s) => s.rows.length))
+})
+
+test('signing links are random and only their hash is kept', () => {
+  const a = newSignToken('sub@example.com', new Date('2026-01-01'))
+  const b = newSignToken('sub@example.com')
+  assert.ok(isSignToken(a.token) && a.token !== b.token)
+  assert.equal(a.record.hash, sha256(a.token))
+  assert.ok(!JSON.stringify(a.record).includes(a.token))
+  assert.equal(a.record.expiresAt.toISOString(), '2026-01-31T00:00:00.000Z')
+  assert.ok(!isSignToken(a.token + 'x') && !isSignToken('../../etc'))
 })

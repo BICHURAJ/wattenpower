@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, qs, money, shortDate } from '../api'
 import { useAuth } from '../auth'
 import { ContactModal } from './Subcontractors'
+import SignaturePad from '../components/SignaturePad'
+import IssueAcceptance from '../components/IssueAcceptance'
 import { PageHeader, Card, Table, Badge, SearchInput, Select, Field, Modal, Banner, Loading, useFetch } from '../components/ui'
 
 // Jobs > Works Orders: the instruction sent to a subcontractor to do a job. One
@@ -113,7 +115,7 @@ export function WorksOrderDetails() {
 }
 
 function WorksOrderPage({ initial, config }) {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const navigate = useNavigate()
   const [order, setOrder] = useState(initial)
   const [edits, setEdits] = useState({}) // only what's been changed and not saved
@@ -184,6 +186,13 @@ function WorksOrderPage({ initial, config }) {
     // Who can be picked as technical supervisor.
     people: [
       { label: order.subcontractorName, names: order.contacts.map((c) => ({ name: c.name, role: c.role })) },
+      {
+        // Other companies with the "Technical supervisor" trade: their people, or the company if none are listed.
+        label: 'Technical supervisors',
+        names: (subs.data?.items || [])
+          .filter((s) => s._id !== order.subcontractor && s.trades?.includes('technicalSupervisor'))
+          .flatMap((s) => (s.contacts?.length ? s.contacts.map((c) => ({ name: c.name, role: s.name })) : [{ name: s.name }])),
+      },
       { label: 'Watten Power engineers', names: (engineers.data?.items || []).map((e) => ({ name: e.name })) },
     ].filter((g) => g.names.length),
     addPerson: order.subcontractor && can('subcontractors', 'update') ? () => setDialog('supervisor') : null,
@@ -202,7 +211,7 @@ function WorksOrderPage({ initial, config }) {
             <button className="btn-secondary" onClick={openSend} disabled={Boolean(busy)}>Send again</button>
           </>
         )}
-        {canEdit && order.status === 'Issued' && <button className="btn-primary" onClick={() => setDialog('accept')} disabled={Boolean(busy)}>Record acceptance</button>}
+        {canEdit && order.status === 'Issued' && <button className="btn-secondary" onClick={() => setDialog('accept')} disabled={Boolean(busy)}>Record signed copy</button>}
         {editing && dirty && <button className="btn-secondary" onClick={save} disabled={Boolean(busy)}>{busy === 'save' ? 'Saving...' : 'Save'}</button>}
         {editing && <button className="btn-primary" onClick={openSend} disabled={Boolean(busy)}>Send by email</button>}
       </PageHeader>
@@ -246,6 +255,27 @@ function WorksOrderPage({ initial, config }) {
               <SectionFields section={section} scope={scope} />
             </Card>
           ))}
+          <Card title={config.sections.length + 1 + '. Issue and acceptance'}>
+            <IssueAcceptance
+              loadImage={(kind) => api.blob(path + '/signatures/' + kind)}
+              issued={{
+                name: order.issuedBy || (draft ? user?.name : ''),
+                at: order.issuedAt,
+                signed: Boolean(order.signatures?.issued),
+                note: draft ? 'You sign this when you send the works order.' : order.status !== 'Cancelled' ? 'Issued before e-signatures: not signed electronically.' : '',
+                action: draft && editing && <button type="button" className="btn-primary text-xs px-3 py-1.5" onClick={openSend} disabled={Boolean(busy)}>Sign and send</button>,
+              }}
+              accepted={{
+                name: order.acceptedName,
+                at: order.acceptedAt,
+                signed: Boolean(order.signatures?.accepted),
+                note: order.status === 'Accepted' ? 'Signed on paper (copy recorded by staff).'
+                  : order.status === 'Issued' ? (order.signLink ? 'Waiting for ' + (order.fields.contactName || order.subcontractorName) + ' to sign online. The link was sent to ' + order.signLink.to + '.' : 'No signing link is open. Send it again for a new one.')
+                    : order.status === 'Draft' ? 'The subcontractor signs online from the link in the email.' : '',
+                action: canEdit && order.status === 'Issued' && <button type="button" className="btn-secondary text-xs px-3 py-1.5" onClick={() => setDialog('accept')} disabled={Boolean(busy)}>Record signed copy</button>,
+              }}
+            />
+          </Card>
         </div>
 
         <div className="space-y-4">
@@ -256,6 +286,7 @@ function WorksOrderPage({ initial, config }) {
               <Row label="Issued">{order.issuedAt && shortDate(order.issuedAt) + ' by ' + order.issuedBy}</Row>
               <Row label="Accepted">{order.acceptedAt && shortDate(order.acceptedAt) + ' by ' + order.acceptedName}</Row>
             </dl>
+            <Signatures order={order} />
             {draft && order.missing.length > 0 && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Needed before sending: {order.missing.join(', ')}.</p>}
             {order.design.outdated && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">The system design has changed since this was issued. Revise it to send the new details.</p>}
             {!draft && <p className="mt-3 text-xs text-slate-500">Details are locked.{order.status !== 'Cancelled' ? ' Use Revise to change them.' : ''}</p>}
@@ -302,6 +333,29 @@ function WorksOrderPage({ initial, config }) {
           onSaved={(saved) => { setOrder(saved); setDialog(''); setNotice('Acceptance recorded.') }} />
       )}
     </>
+  )
+}
+
+const when = (d) => new Date(d).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+
+/** Who has signed it, and whether the subcontractor's link is waiting. */
+function Signatures({ order }) {
+  if (order.status === 'Draft' || order.status === 'Cancelled') return null
+  const { issued, accepted } = order.signatures || {}
+  const mark = (ok) => <span className={'mt-0.5 inline-block h-2 w-2 shrink-0 rounded-full ' + (ok ? 'bg-emerald-500' : 'bg-slate-300')} />
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-3">
+      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Signatures</p>
+      <ul className="space-y-1.5 text-xs text-slate-700">
+        <li className="flex gap-2">{mark(issued)}<span>{issued ? 'Watten Power: signed electronically by ' + issued.name + ', ' + when(issued.at) : 'Watten Power: not signed electronically'}</span></li>
+        <li className="flex gap-2">{mark(order.status === 'Accepted')}<span>
+          {accepted ? order.subcontractorName + ': signed online by ' + accepted.name + ', ' + when(accepted.at)
+            : order.status === 'Accepted' ? order.subcontractorName + ': signed copy recorded by staff'
+              : order.signLink ? 'Waiting for ' + order.subcontractorName + ' to sign online (link sent to ' + order.signLink.to + ', works until ' + shortDate(order.signLink.expiresAt) + ')'
+                : order.subcontractorName + ': no signing link is open. Send it again for a new one, or record a signed copy.'}
+        </span></li>
+      </ul>
+    </div>
   )
 }
 
@@ -425,8 +479,10 @@ function Input({ field, scope, hint }) {
 // --- Sending and acceptance ------------------------------------------------------------------------
 
 function SendDialog({ order, ready, onClose, onUpdated, onSent }) {
-  const { can } = useAuth()
+  const { can, user } = useAuth()
   const [form, setForm] = useState({ cc: '', ...order.email })
+  const [signature, setSignature] = useState(null)
+  const first = order.status === 'Draft'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value })
@@ -434,7 +490,7 @@ function SendDialog({ order, ready, onClose, onUpdated, onSent }) {
     setBusy(true)
     setError('')
     try {
-      onSent(await api.post('/works-orders/' + order._id + '/send' + (force ? '?force=1' : ''), form), form.to)
+      onSent(await api.post('/works-orders/' + order._id + '/send' + (force ? '?force=1' : ''), { ...form, signature: first ? signature : undefined }), form.to)
     } catch (err) {
       setBusy(false)
       if (err.data?.order) return onUpdated(err.data.order, err.message)
@@ -442,7 +498,7 @@ function SendDialog({ order, ready, onClose, onUpdated, onSent }) {
       setError(err.message)
     }
   }
-  const blocked = order.status === 'Draft' && order.missing.length > 0
+  const blocked = first && order.missing.length > 0
   return (
     <Modal open onClose={onClose} title={'Send ' + order.displayNo} width="max-w-2xl">
       <form onSubmit={(e) => { e.preventDefault(); send() }} className="space-y-4">
@@ -453,10 +509,23 @@ function SendDialog({ order, ready, onClose, onUpdated, onSent }) {
         </div>
         <Field label="Subject" required><input className="input" required maxLength={200} value={form.subject} onChange={set('subject')} /></Field>
         <Field label="Message" required><textarea className="input" required rows={10} maxLength={5000} value={form.message} onChange={set('message')} /></Field>
-        <p className="text-xs text-slate-500">Attached: Works Order {order.displayNo}.docx. Replies go to your own email address.{order.status === 'Draft' ? ' Sending issues the works order and locks its details.' : ''}</p>
+        <p className="text-xs text-slate-500">
+          Attached: Works Order {order.displayNo}.docx{first || order.signatures?.issued ? ', signed by ' + (first ? 'you' : order.signatures.issued.name) : ''}. Replies go to your own email address.
+          {order.status !== 'Accepted' && (order.eSign
+            ? ' A private link for them to review and sign it online is added to the end of the email' + (order.emails.length ? '; links in earlier emails stop working.' : '.')
+            : ' There’s no link to sign online because the server doesn’t know the web app’s address (set APP_URL).')}
+          {first ? ' Sending issues the works order and locks its details.' : ''}
+        </p>
+        {first && (
+          <fieldset className="rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-medium text-slate-700">Your signature, as {user?.name}, for Watten Power</legend>
+            <SignaturePad name={user?.name || ''} onChange={setSignature} disabled={busy} />
+            <p className="mt-2 text-xs text-slate-500">It’s printed in section 9 of the works order, with the date and time.</p>
+          </fieldset>
+        )}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
-          <button className="btn-primary" disabled={busy || !ready || blocked}>{busy ? 'Sending...' : 'Send'}</button>
+          <button className="btn-primary" disabled={busy || !ready || blocked || (first && !signature)}>{busy ? 'Sending...' : first ? 'Sign and send' : 'Send'}</button>
         </div>
       </form>
     </Modal>
@@ -477,7 +546,7 @@ function AcceptDialog({ order, onClose, onSaved }) {
     <Modal open onClose={onClose} title={'Acceptance of ' + order.displayNo}>
       <form onSubmit={save} className="space-y-4">
         <Banner>{error}</Banner>
-        <p className="text-sm text-slate-600">Record this once {order.subcontractorName} has returned the signed works order.</p>
+        <p className="text-sm text-slate-600">For a works order {order.subcontractorName} signed on paper and returned. If they sign online, it’s accepted by itself.{order.signLink ? ' Recording it here closes their signing link.' : ''}</p>
         <Field label="Signed by" required><input className="input" required maxLength={120} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
         <Field label="Date signed" required><input className="input" type="date" required max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
         <div className="flex justify-end gap-2">

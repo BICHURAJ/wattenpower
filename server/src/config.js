@@ -108,6 +108,22 @@ function parseGmail(env, problems) {
   return Object.freeze({ clientId, clientSecret, refreshToken })
 }
 
+/**
+ * The web app's address, for links in emails (the works order signing link).
+ * APP_URL if set, else the first CORS origin -- the site that calls this API.
+ */
+function parseAppUrl(raw, corsOrigins, problems) {
+  const value = String(raw || '').trim()
+  if (!value) return corsOrigins[0] || null
+  let url = null
+  try { url = new URL(value) } catch { /* reported below */ }
+  if (!url || !/^https?:$/.test(url.protocol)) {
+    problems.push('APP_URL must be the web app\'s address, e.g. https://app.example.com')
+    return null
+  }
+  return (url.origin + url.pathname).replace(/\/+$/, '')
+}
+
 let current = null
 
 /** Reads and checks the environment. Throws a ConfigError listing every problem. */
@@ -119,8 +135,9 @@ export function loadConfig(env = process.env) {
   const trustProxy = parseTrustProxy(env.TRUST_PROXY, problems)
   const easyPv = parseEasyPv(env, problems)
   const gmail = parseGmail(env, problems)
+  const appUrl = parseAppUrl(env.APP_URL, corsOrigins, problems)
   if (problems.length) throw new ConfigError(problems)
-  current = Object.freeze({ isProduction, jwtSecret: env.JWT_SECRET, corsOrigins: Object.freeze(corsOrigins), trustProxy, easyPv, gmail })
+  current = Object.freeze({ isProduction, jwtSecret: env.JWT_SECRET, corsOrigins: Object.freeze(corsOrigins), trustProxy, easyPv, gmail, appUrl })
   return current
 }
 

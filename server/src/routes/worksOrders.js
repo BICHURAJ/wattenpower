@@ -6,7 +6,8 @@ import Subcontractor from '../models/Subcontractor.js'
 import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
 import { compliance } from '../subcontractorRules.js'
-import { SECTIONS, cleanFields, contactOf, missingFields, subcontractorFields, supervisorFor, worksOrderDocx } from '../worksOrder.js'
+import { SECTIONS, cleanFields, contactOf, missingFields, signatureImage, subcontractorFields, supervisorFor } from '../worksOrder.js'
+import { DOCX, appUrl, fileName, newSignToken, orderDocx, sha256, signUrl, signatureSummary, signerDetails, SIGN_DAYS } from '../worksOrderSigning.js'
 import { createWorksOrder, jobFields, syncDesign } from '../worksOrderService.js'
 import { gmailReady, isEmail, sendMail } from '../gmail.js'
 
@@ -14,10 +15,8 @@ import { gmailReady, isEmail, sendMail } from '../gmail.js'
 // authorize('worksOrders'): changing, sending and accepting need update.
 const router = express.Router()
 
-const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 const SENDING_MS = 2 * 60 * 1000 // a send that never finished stops blocking after this
 const isId = (id) => mongoose.isValidObjectId(id)
-const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
 
 /** Loads the order, answering 404 itself if there isn't one. */
 async function load(req, res) {
@@ -32,18 +31,6 @@ const POPULATE = [
   { path: 'quotation', select: 'quoteNo' },
 ]
 
-/** The fields for the document, with the ones the app fills in itself. */
-const allFields = (order, issued = {}) => ({
-  ...Object.fromEntries(order.fields),
-  orderNo: order.displayNo,
-  subcontractorName: order.subcontractorName,
-  dateIssued: day(issued.at || order.issuedAt),
-  issuedName: issued.by || order.issuedBy,
-  acceptedName: order.acceptedName,
-  acceptedDate: day(order.acceptedAt),
-})
-const fileName = (order) => 'Works Order ' + order.displayNo + '.docx'
-
 /** One order as its page needs it: up to date with the system design, what's missing, and the email ready to check. */
 async function view(order) {
   const design = await syncDesign(order)
@@ -52,9 +39,16 @@ async function view(order) {
   const check = sub ? compliance(sub) : null
   const fields = Object.fromEntries(order.fields)
   const contact = contactOf(sub, order.contact)
+  // Signature images, the signing link's hash and who-signed-from-where stay on the server.
+  const { issueSignature, acceptSignature, signToken, issuedHash, ...plain } = order.toObject({ flattenMaps: true })
+  const online = Boolean(appUrl())
   return {
-    ...order.toObject({ flattenMaps: true }),
+    ...plain,
     displayNo: order.displayNo,
+    signatures: { issued: signatureSummary(issueSignature), accepted: signatureSummary(acceptSignature) },
+    // The link in the last email, while it can still be used.
+    signLink: order.status === 'Issued' && signToken?.expiresAt > new Date() ? { to: signToken.to, expiresAt: signToken.expiresAt } : null,
+    eSign: online,
     missing: [...(order.subcontractor ? [] : ['Subcontractor']), ...missingFields(fields)],
     design,
     contact: contact?._id || null,
@@ -66,7 +60,7 @@ async function view(order) {
       subject: 'Works Order ' + order.displayNo + ' – Watten Power',
       message: 'Hello' + (fields.contactName ? ' ' + fields.contactName.split(' ')[0] : '') + ',\n\n' +
         'Please find attached Works Order ' + order.displayNo + (fields.startDate ? ', starting ' + fields.startDate.split('-').reverse().join('/') : '') + '.\n\n' +
-        'Please check the details, sign section 9 and return it to accept the works.\n\n' +
+        (online ? 'Please check the details and accept the works by signing it online, using the link at the end of this email.\n\n' : 'Please check the details, sign section 9 and return it to accept the works.\n\n') +
         'If anything needs changing, reply to this email.\n\nKind regards,\n' + (fields.wpContact ? fields.wpContact + '\n' : '') + 'Watten Power',
     },
   }
@@ -195,13 +189,27 @@ router.get('/:id/document', async (req, res, next) => {
     if (!order) return
     await syncDesign(order)
     res.set('Content-Disposition', 'attachment; filename="' + fileName(order) + '"')
-    res.type(DOCX).send(worksOrderDocx(allFields(order)))
+    res.type(DOCX).send(orderDocx(order))
   } catch (err) { next(err) }
 })
 
-// Email it through Gmail: { to, cc, subject, message }. Sending a draft issues
-// it; an issued one can be sent again as it was. A subcontractor who isn't
-// compliant is refused unless ?force=1 and the sender manages subcontractors.
+// A signature as it's printed in section 9: kind = issued | accepted (PNG).
+router.get('/:id/signatures/:kind', async (req, res, next) => {
+  try {
+    const order = await load(req, res)
+    if (!order) return
+    const sig = { issued: order.issueSignature, accepted: order.acceptSignature }[req.params.kind]
+    if (!sig?.image?.length) return res.status(404).json({ error: 'Not signed' })
+    res.set('Cache-Control', 'private, no-store').type('png').send(sig.image)
+  } catch (err) { next(err) }
+})
+
+// Email it through Gmail: { to, cc, subject, message, signature }. Sending a
+// draft issues it, signed by the sender (signature: a PNG data URL); an issued
+// one can be sent again as it was. Until it's accepted, the email ends with a
+// new private link to review and sign it online (the last email's link
+// replaces any before). A subcontractor who isn't compliant is refused unless
+// ?force=1 and the sender manages subcontractors.
 router.post('/:id/send', async (req, res, next) => {
   let claimed = null
   try {
@@ -223,7 +231,10 @@ router.post('/:id/send', async (req, res, next) => {
       return res.status(409).json({ error: 'The system design has just changed, so “System and products” has been updated. Check it, then send.', order: await view(order) })
     }
     let warning = ''
+    let signature = null
     if (first) {
+      signature = signatureImage(b.signature)
+      if (!signature) return res.status(400).json({ error: 'Sign the works order before sending it.' })
       const missing = missingFields(Object.fromEntries(order.fields))
       const sub = order.subcontractor ? await Subcontractor.findById(order.subcontractor).lean() : null
       if (!sub) missing.unshift('Subcontractor')
@@ -247,20 +258,30 @@ router.post('/:id/send', async (req, res, next) => {
     )
     if (!claimed) return res.status(409).json({ error: 'This works order is being sent or has just changed. Reload it and check before trying again.' })
 
-    const data = worksOrderDocx(allFields(claimed, first ? { at: now, by: req.user.name } : {}))
+    const issueSignature = signature && { name: req.user.name, at: now, ...signature, ...signerDetails(req), email: req.user.email }
+    const data = orderDocx(claimed, first ? { at: now, by: req.user.name, signature: issueSignature } : {})
+    // Until it's accepted, a link to review and sign it online.
+    const base = claimed.status !== 'Accepted' && appUrl()
+    const link = base ? newSignToken(to, now) : null
+    const text = link
+      ? message + '\n\n——\nReview and sign Works Order ' + claimed.displayNo + ' online:\n' + signUrl(base, link.token) +
+        '\nThis link is for you only and works for ' + SIGN_DAYS + ' days.' + (first ? '' : ' Links in earlier emails no longer work.')
+      : message
     const messageId = await sendMail({
       to,
       cc: cc.join(', '),
       replyTo: isEmail(req.user.email) ? req.user.email : '',
       subject,
-      text: message,
+      text,
       attachments: [{ name: fileName(claimed), contentType: DOCX, data }],
     })
 
     const sent = claimed
     claimed = null // it has gone: from here a failure mustn't free it to be sent again
     sent.emails.push({ to, cc: cc.join(', '), subject, revision: sent.revision, at: now, by: req.user.name, messageId })
-    if (first) Object.assign(sent, { status: 'Issued', issuedAt: now, issuedBy: req.user.name })
+    if (first) Object.assign(sent, { status: 'Issued', issuedAt: now, issuedBy: req.user.name, issueSignature })
+    sent.issuedHash = sha256(data)
+    if (link) sent.signToken = link.record
     sent.sendingAt = undefined
     await sent.save()
 
@@ -302,7 +323,8 @@ router.post('/:id/accept', async (req, res, next) => {
     if (!name) return res.status(400).json({ error: 'Enter who signed it.' })
     const date = req.body.date ? new Date(req.body.date) : new Date()
     if (Number.isNaN(date.getTime()) || date > new Date()) return res.status(400).json({ error: 'Enter the date it was signed.' })
-    await moveTo(order, { status: 'Accepted', acceptedName: name, acceptedAt: date }, 'Works order ' + order.displayNo + ' accepted by ' + order.subcontractorName, req, res)
+    // Signed on paper: the online link is no longer needed.
+    await moveTo(order, { status: 'Accepted', acceptedName: name, acceptedAt: date, signToken: undefined }, 'Works order ' + order.displayNo + ' accepted by ' + order.subcontractorName + ' (signed copy received)', req, res)
   } catch (err) { next(err) }
 })
 
@@ -312,7 +334,11 @@ router.post('/:id/revise', async (req, res, next) => {
     const order = await load(req, res)
     if (!order) return
     if (!['Issued', 'Accepted'].includes(order.status)) return res.status(409).json({ error: 'Only an issued works order can be revised.' })
-    const changes = { status: 'Draft', revision: order.revision + 1, issuedAt: undefined, issuedBy: undefined, acceptedAt: undefined, acceptedName: undefined }
+    // Both sign again: what was signed was the old revision.
+    const changes = {
+      status: 'Draft', revision: order.revision + 1, issuedAt: undefined, issuedBy: undefined, acceptedAt: undefined, acceptedName: undefined,
+      issueSignature: undefined, acceptSignature: undefined, issuedHash: undefined, signToken: undefined,
+    }
     await moveTo(order, changes, 'Works order ' + order.orderNo + ' being revised', req, res)
   } catch (err) { next(err) }
 })
@@ -320,7 +346,7 @@ router.post('/:id/revise', async (req, res, next) => {
 router.post('/:id/cancel', async (req, res, next) => {
   try {
     const order = await load(req, res)
-    if (order) await moveTo(order, { status: 'Cancelled' }, 'Works order ' + order.displayNo + ' cancelled', req, res)
+    if (order) await moveTo(order, { status: 'Cancelled', signToken: undefined }, 'Works order ' + order.displayNo + ' cancelled', req, res)
   } catch (err) { next(err) }
 })
 

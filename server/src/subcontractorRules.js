@@ -12,6 +12,7 @@ export const TRADES = {
   roofing: 'Roofing',
   scaffolding: 'Scaffolding',
   groundworks: 'Groundworks / civils',
+  technicalSupervisor: 'Technical supervisor',
   labour: 'General labour',
   other: 'Other',
 }
@@ -41,6 +42,7 @@ export const TRADE_CERTS = {
   roofing: { required: [], recommended: ['access'] },
   scaffolding: { required: ['scaffold'], recommended: ['cscs'] },
   groundworks: { required: [], recommended: ['cscs'] },
+  technicalSupervisor: { required: [], recommended: ['bs7671', 'cscs'] },
   labour: { required: [], recommended: ['cscs'] },
   other: { required: [], recommended: [] },
 }

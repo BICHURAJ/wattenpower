@@ -5,6 +5,7 @@ import mongoose from 'mongoose'
 // emailing it, after which its details are locked (revise it to change them).
 //
 //   Draft -> Issued (emailed) -> Accepted (the subcontractor signed it)
+//   Issued -> Accepted also happens when the subcontractor signs online.
 //   Issued / Accepted -> Draft, next revision (POST /:id/revise)
 export const WORKS_ORDER_STATUSES = ['Draft', 'Issued', 'Accepted', 'Cancelled']
 
@@ -16,6 +17,19 @@ const EmailSchema = new mongoose.Schema({
   at: Date,
   by: String,
   messageId: String, // Gmail's id
+}, { _id: false })
+
+// An electronic signature, with what's needed to show who signed and when.
+const SignatureSchema = new mongoose.Schema({
+  name: String, // typed by the signer
+  at: Date,
+  image: Buffer, // PNG, as drawn (or typed) on screen
+  width: Number,
+  height: Number,
+  ip: String,
+  userAgent: String,
+  email: String, // the issuer's login email; for acceptance, the address the link was sent to
+  documentHash: String, // acceptance: sha256 of the document they were sent
 }, { _id: false })
 
 const WorksOrderSchema = new mongoose.Schema({
@@ -36,6 +50,12 @@ const WorksOrderSchema = new mongoose.Schema({
   issuedBy: String,
   acceptedAt: Date,
   acceptedName: String, // who signed for the subcontractor
+  issueSignature: SignatureSchema, // ours, given when it's first sent
+  acceptSignature: SignatureSchema, // the subcontractor's, signed online (routes/publicWorksOrders.js)
+  issuedHash: String, // sha256 of the document last emailed
+  // The private "review and sign" link in the email. Only its hash is kept;
+  // each email gets a new one, and it goes once signed, revised or cancelled.
+  signToken: { hash: { type: String, index: true, sparse: true }, expiresAt: Date, to: String },
   emails: [EmailSchema], // every one sent, newest last
   sendingAt: Date, // set while an email is going out, so two clicks can't send two
   createdByName: String,

@@ -15,6 +15,7 @@ import { SiteSurveyList, SiteSurveyEditor } from './pages/SiteSurvey'
 import Dashboard from './pages/Dashboard'
 import { ClientsList, ClientDetails } from './pages/Clients'
 import LeadCapture, { LeadsList } from './pages/LeadCapture'
+import SignWorksOrder from './pages/SignWorksOrder'
 import { QuotationsList, QuotationCreate, QuotationEdit, QuotationDetails } from './pages/Quotations'
 import { InstallationsList, InstallationDetails, InstallationCertification } from './pages/Installations'
 import { SupportList, GrantsList, GrantSubmission } from './pages/Support'
@@ -34,6 +35,8 @@ ReactDOM.createRoot(document.getElementById('root')).render(
           <Route path="/signup" element={<Signup />} />
           {/* Screen 5 doubles as the public website form -- no sign-in needed. */}
           <Route path="/lead-capture" element={<LeadCapture />} />
+          {/* A subcontractor signing a works order from the link in its email -- no sign-in. */}
+          <Route path="/sign/works-order/:token" element={<SignWorksOrder />} />
 
           <Route element={<RequireAuth><Layout /></RequireAuth>}>
             <Route index element={<Dashboard />} />

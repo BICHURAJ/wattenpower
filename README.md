@@ -171,7 +171,8 @@ All endpoints are under `/api` and need a bearer token except where noted.
 | POST | `/grants/:id/submit` | Submit the OLEV claim |
 | GET/POST/PUT/DELETE | `/works-orders` | Works orders: list, draft for a job, edit, delete a draft |
 | GET | `/works-orders/:id/document` | The works order as a Word file |
-| POST | `/works-orders/:id/send`, `/accept`, `/revise`, `/cancel`, `/fill`, `/design` | Email it through Gmail, record its acceptance, revise, cancel, fill blanks from the job, retake the system design |
+| POST | `/works-orders/:id/send`, `/accept`, `/revise`, `/cancel`, `/fill`, `/design` | Email it through Gmail (signed by the sender on first issue), record a signed paper copy, revise, cancel, fill blanks from the job, retake the system design |
+| GET/POST | `/public/works-orders/:token`, `/document`, `/sign` | No sign-in: the subcontractor's signing link. View, download, and sign to accept (rate limited) |
 | GET | `/easy-pv/status` | Whether Easy-PV is set up |
 | POST | `/easy-pv/projects/list` | Easy-PV projects created between `start` and `end` |
 | POST/GET/PUT | `/easy-pv/projects`, `/easy-pv/projects/:id` | Create, read, update an Easy-PV project |
@@ -209,6 +210,20 @@ the server fills in, `server/src/templates/works-order.docx`, has `{{markers}}`
 in its blank cells. The fields are listed in `server/src/worksOrder.js`.
 "System and products" follows the job's system design while the order is a
 draft, except for details typed in by hand.
+
+**E-signatures.** Whoever sends a works order first signs it on screen (draw,
+or type a name). The email ends with a private link,
+`<APP_URL>/sign/works-order/<token>`, where the subcontractor reviews it, signs
+and ticks to agree. That accepts it, and a signed copy is emailed to them and
+to whoever issued it. Both signatures are printed in section 9 of the Word file
+(the `{{sig:issued}}` and `{{sig:accepted}}` markers). With each signature the
+server keeps the signer's name, the time, IP address and browser, and, for
+acceptance, a SHA-256 hash of the document they were sent. Only a hash of the
+link is stored. A link works for 30 days. Sending the order again makes a new
+link and the old one stops working. Revising or cancelling the order also
+closes the link. "Record signed copy" is still there for paper signatures. Set
+`APP_URL` to the web app's address. Without it the link uses the first
+`CORS_ALLOWED_ORIGINS` entry.
 
 Emails go from one Gmail account through the Gmail API. The app may only send
 from it, never read it. To connect the account:

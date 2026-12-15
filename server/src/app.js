@@ -3,6 +3,7 @@ import cors from 'cors'
 import morgan from 'morgan'
 
 import apiRoutes from './routes/index.js'
+import publicWorksOrders from './routes/publicWorksOrders.js'
 import Lead from './models/Lead.js'
 import Activity from './models/Activity.js'
 import { normaliseProducts, processesForClient } from './processes.js'
@@ -60,6 +61,9 @@ export function createApp(config) {
       res.status(201).json({ ok: true, id: lead._id })
     } catch (err) { next(err) }
   })
+
+  // A subcontractor reviewing and signing a works order from the link in its email.
+  app.use('/api/public/works-orders', publicWorksOrders)
 
   app.use('/api', apiRoutes)
 

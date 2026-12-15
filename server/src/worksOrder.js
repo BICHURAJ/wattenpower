@@ -254,14 +254,94 @@ function printed(key, fields) {
   return v
 }
 
-/** The filled-in works order as a .docx Buffer. `fields` includes the auto ones (orderNo, dateIssued...). */
-export function worksOrderDocx(fields) {
+// --- Signatures --------------------------------------------------------------------
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+export const SIGNATURE_MAX_BYTES = 150 * 1024
+
+/**
+ * A signature drawn (or typed) on screen, sent as a PNG data URL. Returns
+ * { image, width, height }, or null if it isn't a small, sane PNG.
+ */
+export function signatureImage(dataUrl) {
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''))
+  if (!m || m[1].length > Math.ceil(SIGNATURE_MAX_BYTES / 3) * 4) return null
+  const image = Buffer.from(m[1], 'base64')
+  if (image.length < 33 || image.length > SIGNATURE_MAX_BYTES || !image.subarray(0, 8).equals(PNG_MAGIC)) return null
+  if (image.toString('latin1', 12, 16) !== 'IHDR') return null
+  const width = image.readUInt32BE(16)
+  const height = image.readUInt32BE(20)
+  if (width < 10 || height < 10 || width > 2000 || height > 2000) return null
+  return { image, width, height }
+}
+
+/** When it was signed, as printed (UK time). */
+export const signedAt = (d) => new Date(d).toLocaleString('en-GB', { timeZone: 'Europe/London', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+const EMU = 914400 // per inch
+const SIG_KINDS = { issued: 1, accepted: 2 }
+
+/** Word's markup for a picture in the text (the image is word/media/signature-<kind>.png). */
+function drawing(kind, { width, height }) {
+  let cy = Math.round(0.5 * EMU)
+  let cx = Math.round((cy * width) / height)
+  const max = Math.round(2.2 * EMU) // the cell is about 2.5in wide
+  if (cx > max) { cy = Math.round((cy * max) / cx); cx = max }
+  const id = 900 + SIG_KINDS[kind]
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+  return '<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
+    '<wp:docPr id="' + id + '" name="Signature ' + kind + '" descr="Signature"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + a + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+    '<a:graphic xmlns:a="' + a + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+    '<pic:nvPicPr><pic:cNvPr id="' + id + '" name="signature-' + kind + '.png"/><pic:cNvPicPr/></pic:nvPicPr>' +
+    '<pic:blipFill><a:blip r:embed="rIdSig' + SIG_KINDS[kind] + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+    '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>' +
+    '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>'
+}
+
+/**
+ * The filled-in works order as a .docx Buffer. `fields` includes the auto ones
+ * (orderNo, dateIssued...). `signatures`: { issued, accepted }, each
+ * { image (PNG Buffer), width, height, at } -- printed in the "Signed" boxes.
+ */
+export function worksOrderDocx(fields, signatures = {}) {
   template = template || unzipSync(new Uint8Array(readFileSync(TEMPLATE)))
+  const files = { ...template }
+  const rels = []
   const body = strFromU8(template['word/document.xml'])
     // One pass, so typed text that looks like a marker is printed as it is.
-    .replace(/\{\{(?:x:(\w+)=(\w+)|(\w+))\}\}/g, (_, tickKey, tickValue, key) => {
+    .replace(/\{\{(?:x:(\w+)=(\w+)|sig:(\w+)|(\w+))\}\}/g, (_, tickKey, tickValue, sigKind, key) => {
       if (tickKey) return fields[tickKey] === tickValue ? '☒' : '☐'
+      if (sigKind) {
+        const sig = signatures[sigKind]
+        if (!sig?.image || !SIG_KINDS[sigKind]) return ''
+        files['word/media/signature-' + sigKind + '.png'] = new Uint8Array(sig.image)
+        rels.push('<Relationship Id="rIdSig' + SIG_KINDS[sigKind] + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/signature-' + sigKind + '.png"/>')
+        // The marker's run holds the picture; the note goes in a smaller run after it.
+        return '</w:t>' + drawing(sigKind, sig) + '</w:r><w:r><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:color w:val="555555"/><w:sz w:val="14"/></w:rPr>' +
+          '<w:br/><w:t xml:space="preserve">' + xml('Signed electronically ' + signedAt(sig.at))
+      }
       return xml(printed(key, fields)).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">')
     })
-  return Buffer.from(zipSync({ ...template, 'word/document.xml': strToU8(body) }))
+  files['word/document.xml'] = strToU8(body)
+  if (rels.length) {
+    const r = strFromU8(template['word/_rels/document.xml.rels'])
+    files['word/_rels/document.xml.rels'] = strToU8(r.replace('</Relationships>', rels.join('') + '</Relationships>'))
+    const types = strFromU8(template['[Content_Types].xml'])
+    if (!types.includes('Extension="png"')) files['[Content_Types].xml'] = strToU8(types.replace('<Default ', '<Default Extension="png" ContentType="image/png"/><Default '))
+  }
+  return Buffer.from(zipSync(files))
+}
+
+/** The form as it reads on paper, for the subcontractor's signing page: [{ title, rows: [{ label, value }] }]. */
+export function printedSections(fields) {
+  return SECTIONS.map((s) => ({
+    title: s.title,
+    rows: s.fields.filter((f) => !f.auto && fields[f.key]).map((f) => {
+      let value = printed(f.key, fields)
+      if (f.type === 'tick') value = 'Yes'
+      else if (f.type === 'choice') value = f.options[value] || value
+      const item = s.items && Object.keys(s.items).find((k) => f.key.startsWith(k) && f.key.length > k.length && /^[A-Z]/.test(f.key.slice(k.length)))
+      return { label: item ? s.items[item] + ' – ' + f.label.toLowerCase() : f.label, value }
+    }),
+  })).filter((s) => s.rows.length)
 }

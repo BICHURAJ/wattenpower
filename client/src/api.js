@@ -33,8 +33,8 @@ async function request(path, { method = "GET", body, auth = true } = {}) {
 }
 
 /** A file from the API as a Blob (e.g. images, which need the sign-in token, so can't be a plain <img src>). */
-async function requestBlob(path) {
-  const token = getToken();
+async function requestBlob(path, { auth = true } = {}) {
+  const token = auth ? getToken() : null;
   const res = await fetch("/api" + path, { headers: token ? { Authorization: "Bearer " + token } : {} });
   if (!res.ok) {
     const text = await res.text();
@@ -52,7 +52,9 @@ export const api = {
   put: (path, body) => request(path, { method: "PUT", body }),
   del: (path) => request(path, { method: "DELETE" }),
   public: {
+    get: (path) => request(path, { auth: false }),
     post: (path, body) => request(path, { method: "POST", body, auth: false }),
+    blob: (path) => requestBlob(path, { auth: false }),
   },
 };
 
