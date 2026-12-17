@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { getConfig } from './config.js'
-import { worksOrderDocx } from './worksOrder.js'
+import { typeOf, worksOrderDocx } from './worksOrder.js'
 import { gmailReady, isEmail, sendMail } from './gmail.js'
 import { docxToPdf } from './pdf.js'
 
@@ -14,15 +14,18 @@ export const SIGN_DAYS = 30
 
 export const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
 export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex')
-export const fileName = (order, ext = 'docx') => 'Works Order ' + order.displayNo + '.' + ext
+/** "Works Order WO-2026-01" or "Scaffolding Works Order WO-2026-02". */
+export const titleOf = (order) => typeOf(order.type).title + ' ' + order.displayNo
+export const fileName = (order, ext = 'docx') => titleOf(order) + '.' + ext
 
 /** Our signature as it stands: given while sending, else on the order (on a draft, only while the details are as signed). */
 const ourSignature = (order, issued = {}) => issued.signature || (order.status === 'Draft' ? draftSignature(order) : order.issueSignature)
 
 /**
- * The fields for the document, with the ones the app fills in itself. Section
- * 9's name and date for Watten Power come from the signature, so a draft that's
- * been signed shows them before it's sent.
+ * The fields for the document, with the ones the app fills in itself. The
+ * issue date (section 1's "Date issued" and the last section's date for Watten
+ * Power) is when Watten Power signed, else when it was sent; with the name, it
+ * comes from the signature, so a draft that's been signed shows them before it's sent.
  */
 export function allFields(order, issued = {}) {
   const sig = ourSignature(order, issued)
@@ -31,11 +34,12 @@ export function allFields(order, issued = {}) {
     ...Object.fromEntries(order.fields),
     orderNo: order.displayNo,
     subcontractorName: order.subcontractorName,
-    dateIssued: day(issuedAt),
+    dateIssued: day(sig?.at || issuedAt),
     issuedName: issued.by || order.issuedBy || sig?.name || '',
     issueDate: day(sig?.at || issuedAt),
     acceptedName: order.acceptedName,
     acceptedDate: day(order.acceptedAt),
+    acceptedBy: order.subcontractorName || 'the Subcontractor',
   }
 }
 
@@ -45,7 +49,7 @@ export function orderDocx(order, issued = {}) {
   return worksOrderDocx(allFields(order, issued), {
     issued: image(ourSignature(order, issued)),
     accepted: image(order.acceptSignature),
-  })
+  }, order.type)
 }
 
 /** Answers with the document as it stands: Word, or PDF with ?format=pdf. */
@@ -113,8 +117,8 @@ export async function emailSignedCopy(order, { name, how }) {
     to,
     cc,
     replyTo: cc,
-    subject: 'Signed: Works Order ' + order.displayNo + ' – Watten Power',
-    text: 'Thank you, ' + name + '.\n\nWorks Order ' + order.displayNo + ' was signed ' + how + ' on ' + order.acceptedAt.toLocaleString('en-GB', { timeZone: 'Europe/London' }) +
+    subject: 'Signed: ' + titleOf(order) + ' – Watten Power',
+    text: 'Thank you, ' + name + '.\n\n' + titleOf(order) + ' was signed ' + how + ' on ' + order.acceptedAt.toLocaleString('en-GB', { timeZone: 'Europe/London' }) +
       '. The signed copy is attached for your records.\n\nKind regards,\nWatten Power',
     attachments: [{ name: fileName(order), contentType: DOCX, data: orderDocx(order) }],
   }).catch((err) => console.error('[works order] signed copy not emailed:', err.message))

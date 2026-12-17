@@ -5,32 +5,46 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
 // the Word document that goes to the subcontractor. The web app draws its form
 // from SECTIONS (GET /api/works-orders/config), so fields are only listed here.
 //
-// The document is docs/Works_Order_Template_-_Watten_Power.docx with
-// {{field}} markers in its empty cells and {{x:field=value}} for its tick boxes
-// (server/src/templates/works-order.docx). To change the wording or layout,
-// edit that file in Word and keep the markers.
+// There are two kinds (TYPES): an installation works order, to a subcontractor
+// doing the installation, and a scaffolding one, to a scaffolder. Each document
+// is its template in docs/ with {{field}} markers in its empty cells and
+// {{x:field=value}} for its tick boxes (server/src/templates/works-order.docx and
+// scaffolding-works-order.docx). To change the wording or layout, edit those
+// files in Word and keep the markers.
 
 const YES_NO = { yes: 'Yes', no: 'No' }
 const BY = { wp: 'Watten Power', sub: 'Subcontractor' }
 
 export const ITEMS = { panels: 'Solar PV panels', inverter: 'Inverter', battery: 'Battery', mounting: 'Mounting system', isolators: 'Isolators / protection', other: 'Other' }
 
-/** type: text | textarea | date | money | tick | choice (with options). `people`: can be picked from a list. `auto` ones aren't on the form. */
+/** Section 1, the same on every kind of works order. */
+const DETAILS = {
+  title: 'Works Order details',
+  fields: [
+    // `shown`: set by the app, but printed on the signing page too (printedSections).
+    { key: 'orderNo', label: 'Works Order No.', auto: true, shown: true }, { key: 'dateIssued', label: 'Date issued', type: 'date', auto: true, shown: true },
+    { key: 'subcontractorName', auto: true }, { key: 'issuedName', auto: true },
+    { key: 'acceptedName', auto: true }, { key: 'acceptedDate', type: 'date', auto: true },
+    { key: 'acceptedBy', auto: true }, // "Accepted by ..." over the last section: the subcontractor's name
+    { key: 'issueDate', type: 'date', auto: true }, // last section: when Watten Power signed (else issued)
+    { key: 'companyNo', label: 'Subcontractor company no.' },
+    { key: 'contactName', label: 'Subcontractor contact' },
+    { key: 'contactDetails', label: 'Their phone / email' },
+    { key: 'wpContact', label: 'Watten Power contact', required: true },
+    { key: 'wpDetails', label: 'Our phone / email' },
+  ],
+}
+
+const tick = (key, label, group) => ({ key, label, type: 'tick', group })
+
+/**
+ * The installation works order (Works_Order_Template).
+ * type: text | textarea | date | money | tick | choice (with options). `people`:
+ * can be picked from a list. `auto` ones aren't on the form. Ticks with the same
+ * `group` are one row of tick boxes.
+ */
 export const SECTIONS = [
-  {
-    title: 'Works Order details',
-    fields: [
-      { key: 'orderNo', auto: true }, { key: 'dateIssued', type: 'date', auto: true },
-      { key: 'subcontractorName', auto: true }, { key: 'issuedName', auto: true },
-      { key: 'acceptedName', auto: true }, { key: 'acceptedDate', type: 'date', auto: true },
-      { key: 'issueDate', type: 'date', auto: true }, // section 9: when Watten Power signed (else issued)
-      { key: 'companyNo', label: 'Subcontractor company no.' },
-      { key: 'contactName', label: 'Subcontractor contact' },
-      { key: 'contactDetails', label: 'Their phone / email' },
-      { key: 'wpContact', label: 'Watten Power contact', required: true },
-      { key: 'wpDetails', label: 'Our phone / email' },
-    ],
-  },
+  DETAILS,
   {
     title: 'Client and site',
     fields: [
@@ -45,10 +59,10 @@ export const SECTIONS = [
   {
     title: 'Scope of Works',
     fields: [
-      { key: 'workSolar', label: 'Solar PV roof installation', type: 'tick' },
-      { key: 'workInverter', label: 'Inverter installation', type: 'tick' },
-      { key: 'workBattery', label: 'Battery storage installation', type: 'tick' },
-      { key: 'workOther', label: 'Other', type: 'tick' },
+      tick('workSolar', 'Solar PV roof installation', 'Type of work'),
+      tick('workInverter', 'Inverter installation', 'Type of work'),
+      tick('workBattery', 'Battery storage installation', 'Type of work'),
+      tick('workOther', 'Other', 'Type of work'),
       { key: 'description', label: 'Description of Works', type: 'textarea', required: true },
     ],
   },
@@ -104,14 +118,103 @@ export const SECTIONS = [
     ],
   },
 ]
-export const FIELDS = Object.fromEntries(SECTIONS.flatMap((s) => s.fields).map((f) => [f.key, f]))
+
+/** The scaffolding works order (Scaffolding_Works_Order_Template), sent to a scaffolder. */
+export const SCAFFOLD_SECTIONS = [
+  DETAILS,
+  {
+    title: 'Client and site',
+    fields: [
+      { key: 'clientName', label: 'Client name', required: true },
+      { key: 'siteAddress', label: 'Site address and postcode', type: 'textarea', required: true },
+      { key: 'propertyType', label: 'Property type' },
+      { key: 'storeys', label: 'Storeys' },
+      { key: 'roofType', label: 'Roof type and covering' },
+      { key: 'eavesHeight', label: 'Height to eaves' },
+    ],
+  },
+  {
+    title: 'Scaffold requirements',
+    fields: [
+      tick('elevFront', 'Front', 'Elevations'), tick('elevRear', 'Rear', 'Elevations'),
+      tick('elevLeft', 'Left side', 'Elevations'), tick('elevRight', 'Right side', 'Elevations'),
+      tick('typeTied', 'Independent tied scaffold', 'Scaffold type'), tick('typeEdge', 'Roof edge protection', 'Scaffold type'),
+      tick('typeLoadingBay', 'Loading bay', 'Scaffold type'), tick('typeTower', 'Tower', 'Scaffold type'),
+      tick('accessLadder', 'Ladder', 'Access'), tick('accessStair', 'Stair tower', 'Access'), tick('accessOther', 'Other', 'Access'),
+      { key: 'lifts', label: 'No. of lifts' },
+      { key: 'platformHeight', label: 'Working platform height' },
+      { key: 'roofStorage', label: 'Panels stored at roof level', type: 'choice', options: YES_NO },
+      { key: 'roofStorageDetails', label: 'Approx. number / weight' },
+      { key: 'design', label: 'Design (clause 4)', type: 'choice', options: { tg20: 'TG20 compliance sheet', bespoke: 'Bespoke design required' } },
+      { key: 'description', label: 'Description / drawing ref.', type: 'textarea', required: true },
+    ],
+  },
+  {
+    title: 'Programme and hire',
+    fields: [
+      { key: 'erectBy', label: 'Erect and hand over by', type: 'date', required: true },
+      { key: 'startDate', label: 'Installation start date', type: 'date' },
+      { key: 'hireWeeks', label: 'Hire period (weeks)' },
+      { key: 'strikeDate', label: 'Expected strike date', type: 'date' },
+    ],
+  },
+  {
+    title: 'Site and permissions',
+    fields: [
+      tick('protectLawn', 'Lawn', 'Surfaces to protect'), tick('protectPaving', 'Paving / driveway', 'Surfaces to protect'),
+      tick('protectConservatory', 'Conservatory', 'Surfaces to protect'), tick('protectGutters', 'Gutters', 'Surfaces to protect'),
+      tick('protectOther', 'Other', 'Surfaces to protect'),
+      { key: 'highway', label: 'On public highway / footpath', type: 'choice', options: YES_NO },
+      { key: 'licenceRef', label: 'Licence ref. (clause 5)' },
+      { key: 'cables', label: 'Overhead cables near scaffold', type: 'choice', options: YES_NO },
+      { key: 'shrouding', label: 'Shrouding / DNO needed' },
+      { key: 'ties', label: 'Tie positions agreed', type: 'choice', options: { yes: 'Yes', site: 'To be agreed on site' } },
+      { key: 'access', label: 'Access and parking', type: 'textarea' },
+      { key: 'vulnerable', label: 'Vulnerable occupant', type: 'choice', options: YES_NO },
+      { key: 'vulnerableDetails', label: 'Details (only what they need to know)' },
+      { key: 'pets', label: 'Pets on site', type: 'choice', options: YES_NO },
+      { key: 'instructions', label: 'Other instructions', type: 'textarea' },
+    ],
+  },
+  {
+    title: 'Price',
+    fields: [
+      { key: 'price', label: 'Agreed price £ (excl. VAT)', type: 'money', required: true },
+      { key: 'vat', label: 'VAT treatment', suggestions: ['Standard rated (20%)', 'Domestic reverse charge applies', 'Zero rated', 'Subcontractor not VAT registered'] },
+      { key: 'extensionRate', label: 'Hire extension rate £ (per week)', type: 'money' },
+      { key: 'alterationsRate', label: 'Alterations rate (if any)' },
+    ],
+  },
+  {
+    title: 'Handover and inspection',
+    fields: [
+      { key: 'handoverDate', label: 'Handover certificate date', type: 'date' },
+      { key: 'taggedSafe', label: 'Scaffold tagged safe', suggestions: ['Yes', 'No'] },
+      { key: 'inspectionReports', label: 'Inspection reports received', suggestions: ['Yes', 'No'] },
+      { key: 'struckDate', label: 'Date struck and site clear', type: 'date' },
+    ],
+  },
+]
+
+/** The kinds of works order: each has its own form and Word template (server/src/templates). */
+export const TYPES = {
+  installation: { label: 'Installation', title: 'Works Order', sections: SECTIONS, template: 'works-order.docx' },
+  scaffolding: { label: 'Scaffolding', title: 'Scaffolding Works Order', sections: SCAFFOLD_SECTIONS, template: 'scaffolding-works-order.docx' },
+}
+export const isType = (type) => Object.hasOwn(TYPES, String(type))
+export const typeOf = (type) => (isType(type) ? TYPES[type] : TYPES.installation)
+
+const FIELDS_OF = Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, Object.fromEntries(t.sections.flatMap((s) => s.fields).map((f) => [f.key, f]))]))
+/** A kind of works order's fields, by key. */
+export const fieldsOf = (type) => (isType(type) ? FIELDS_OF[type] : FIELDS_OF.installation)
+export const FIELDS = FIELDS_OF.installation
 
 const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(v).getTime())
 
 /** Only the form's own fields, tidied. Values are strings ('' = blank). */
-export function cleanFields(given = {}) {
+export function cleanFields(given = {}, type = 'installation') {
   const out = {}
-  for (const f of Object.values(FIELDS)) {
+  for (const f of Object.values(fieldsOf(type))) {
     if (f.auto || given[f.key] === undefined) continue
     // Control characters would make the Word document unreadable.
     let v = String(given[f.key] ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f￾￿]/g, ' ').trim() // eslint-disable-line no-control-regex
@@ -128,7 +231,7 @@ export function cleanFields(given = {}) {
 }
 
 /** Labels of the required fields that are still blank. */
-export const missingFields = (fields = {}) => Object.values(FIELDS).filter((f) => f.required && !fields[f.key]).map((f) => f.label)
+export const missingFields = (fields = {}, type = 'installation') => Object.values(fieldsOf(type)).filter((f) => f.required && !fields[f.key]).map((f) => f.label)
 
 const join = (parts, by = ' ') => parts.filter((p) => p !== undefined && p !== null && p !== '').join(by)
 const dayOf = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
@@ -196,8 +299,39 @@ export function designChanges(fields, pulled, design) {
   return Object.fromEntries(Object.entries(design).filter(([k, v]) => same(fields[k], pulled[k]) && !same(fields[k], v)))
 }
 
+/** Who we are and where the job is: the same on every kind of works order. */
+function commonFields({ job, client, user }) {
+  const ownAddress = Boolean(job.address || job.postcode)
+  return {
+    wpContact: user?.name,
+    wpDetails: user?.email,
+    clientName: client?.name,
+    siteAddress: ownAddress ? join([job.address, job.postcode], ', ') : join([client?.address, client?.postcode], ', '),
+  }
+}
+
+/** A scaffolding works order from the job's scaffolding (Installation > Scaffolding) and survey. */
+function scaffoldingFromJob({ job, client, survey, user }) {
+  const a = survey?.answers || {}
+  const s = job.scaffolding || {}
+  const weeks = s.upDate && s.downDate ? Math.max(1, Math.ceil((new Date(s.downDate) - new Date(s.upDate)) / (7 * 86400000))) : ''
+  return {
+    ...commonFields({ job, client, user }),
+    propertyType: a.propertyType,
+    roofType: a.roofType,
+    description: s.notes,
+    erectBy: dayOf(s.upDate),
+    startDate: dayOf(job.installDate),
+    strikeDate: dayOf(s.downDate),
+    hireWeeks: weeks,
+    access: join([job.accessNotes, a.siteAccess], '\n'),
+    instructions: a.scaffold ? 'From the site survey: ' + a.scaffold : '',
+  }
+}
+
 /** What the job, its client, quote and survey already tell us. Anything unknown is left out. */
-export function fieldsFromJob({ job, client, quote, survey, user }) {
+export function fieldsFromJob({ job, client, quote, survey, user, type = 'installation' }) {
+  if (type === 'scaffolding') return Object.fromEntries(Object.entries(cleanFields(scaffoldingFromJob({ job, client, survey, user }), type)).filter(([, v]) => v))
   const products = job.products || []
   const solar = products.includes('solar')
   const battery = products.includes('battery')
@@ -205,14 +339,10 @@ export function fieldsFromJob({ job, client, quote, survey, user }) {
   const d = job.design || {}
   const a = survey?.answers || {}
   const s = job.scaffolding || {}
-  const ownAddress = Boolean(job.address || job.postcode)
   const system = designFields(job)
   const pitch = String(d.pitch ?? a.pitch ?? '')
   const known = {
-    wpContact: user?.name,
-    wpDetails: user?.email,
-    clientName: client?.name,
-    siteAddress: ownAddress ? join([job.address, job.postcode], ', ') : join([client?.address, client?.postcode], ', '),
+    ...commonFields({ job, client, user }),
     propertyType: a.propertyType,
     roofType: solar ? a.roofType : '',
     roofPitch: solar ? join([pitch && pitch + '°', d.orientation || a.orientation], ' / ') : '',
@@ -239,15 +369,14 @@ export function fieldsFromJob({ job, client, quote, survey, user }) {
 
 // --- The Word document -----------------------------------------------------------------
 
-const TEMPLATE = new URL('./templates/works-order.docx', import.meta.url)
-let template = null
+const templates = {} // by kind, read once
 
 const xml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** A field as it's printed. */
-function printed(key, fields) {
+function printed(key, fields, kind = 'installation') {
   const v = String(fields[key] ?? '')
-  const type = FIELDS[key]?.type
+  const type = fieldsOf(kind)[key]?.type
   if (type === 'date') return v.split('-').reverse().join('/')
   if (type === 'money' && v) return '£' + Number(v).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   return v
@@ -302,9 +431,12 @@ function drawing(kind, { width, height }) {
  * (orderNo, dateIssued...). `signatures`: { issued, accepted }, each
  * { image (PNG Buffer), width, height, at, name } -- printed in the "Signed" boxes,
  * with "Signed electronically by <name>, <date and time>" under each.
+ * `type`: the kind of works order (TYPES), which picks the template.
  */
-export function worksOrderDocx(fields, signatures = {}) {
-  template = template || unzipSync(new Uint8Array(readFileSync(TEMPLATE)))
+export function worksOrderDocx(fields, signatures = {}, type = 'installation') {
+  const kind = isType(type) ? type : 'installation'
+  templates[kind] = templates[kind] || unzipSync(new Uint8Array(readFileSync(new URL('./templates/' + TYPES[kind].template, import.meta.url))))
+  const template = templates[kind]
   const files = { ...template }
   const rels = []
   const body = strFromU8(template['word/document.xml'])
@@ -320,7 +452,7 @@ export function worksOrderDocx(fields, signatures = {}) {
         return '</w:t>' + drawing(sigKind, sig) + '</w:r><w:r><w:rPr><w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/><w:color w:val="555555"/><w:sz w:val="14"/></w:rPr>' +
           '<w:br/><w:t xml:space="preserve">' + xml('Signed electronically ' + (sig.name ? 'by ' + sig.name + ', ' : '') + signedAt(sig.at))
       }
-      return xml(printed(key, fields)).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">')
+      return xml(printed(key, fields, kind)).replace(/\n/g, '</w:t><w:br/><w:t xml:space="preserve">')
     })
   files['word/document.xml'] = strToU8(body)
   if (rels.length) {
@@ -333,15 +465,23 @@ export function worksOrderDocx(fields, signatures = {}) {
 }
 
 /** The form as it reads on paper, for the subcontractor's signing page: [{ title, rows: [{ label, value }] }]. */
-export function printedSections(fields) {
-  return SECTIONS.map((s) => ({
-    title: s.title,
-    rows: s.fields.filter((f) => !f.auto && fields[f.key]).map((f) => {
-      let value = printed(f.key, fields)
-      if (f.type === 'tick') value = 'Yes'
-      else if (f.type === 'choice') value = f.options[value] || value
+export function printedSections(fields, type = 'installation') {
+  return typeOf(type).sections.map((s) => {
+    const rows = []
+    for (const f of s.fields.filter((f) => (!f.auto || f.shown) && fields[f.key])) {
+      // Ticked boxes: one row per group, listing what's ticked.
+      if (f.type === 'tick') {
+        const label = f.group || f.label
+        const row = rows.find((r) => r.label === label && r.ticks)
+        if (row) row.value += ', ' + f.label
+        else rows.push({ label, value: f.group ? f.label : 'Yes', ticks: true })
+        continue
+      }
+      let value = printed(f.key, fields, type)
+      if (f.type === 'choice') value = f.options[value] || value
       const item = s.items && Object.keys(s.items).find((k) => f.key.startsWith(k) && f.key.length > k.length && /^[A-Z]/.test(f.key.slice(k.length)))
-      return { label: item ? s.items[item] + ' – ' + f.label.toLowerCase() : f.label, value }
-    }),
-  })).filter((s) => s.rows.length)
+      rows.push({ label: item ? s.items[item] + ' – ' + f.label.toLowerCase() : f.label, value })
+    }
+    return { title: s.title, rows: rows.map(({ label, value }) => ({ label, value })) }
+  }).filter((s) => s.rows.length)
 }

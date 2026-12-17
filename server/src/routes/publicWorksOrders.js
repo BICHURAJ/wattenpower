@@ -1,8 +1,8 @@
 import express from 'express'
-import WorksOrder from '../models/WorksOrder.js'
+import WorksOrder, { isAccepted } from '../models/WorksOrder.js'
 import Activity from '../models/Activity.js'
-import { SECTIONS, printedSections, signatureImage } from '../worksOrder.js'
-import { allFields, emailSignedCopy, isSignToken, sendDocument, sha256, signerDetails } from '../worksOrderSigning.js'
+import { printedSections, signatureImage, typeOf } from '../worksOrder.js'
+import { allFields, emailSignedCopy, isSignToken, sendDocument, sha256, signerDetails, titleOf } from '../worksOrderSigning.js'
 import { rateLimit } from '../middleware/rateLimit.js'
 
 // The subcontractor's side of a works order (client/src/pages/SignWorksOrder.jsx):
@@ -20,7 +20,7 @@ const GONE = 'This link no longer works. The works order may have been changed o
 async function byToken(req, res) {
   const { token } = req.params
   const order = isSignToken(token) ? await WorksOrder.findOne({ 'signToken.hash': sha256(token) }) : null
-  if (!order || !['Issued', 'Accepted'].includes(order.status)) {
+  if (!order || !(order.status === 'Issued' || isAccepted(order.status))) {
     res.status(404).json({ error: GONE })
     return null
   }
@@ -34,24 +34,25 @@ async function byToken(req, res) {
 /** What the signing page shows. */
 function summary(order) {
   const fields = allFields(order)
-  const accepted = order.status === 'Accepted'
+  const accepted = isAccepted(order.status)
   return {
     displayNo: order.displayNo,
+    title: titleOf(order), // "Works Order WO-..." or "Scaffolding Works Order WO-..."
     status: order.status,
     subcontractorName: order.subcontractorName,
     contactName: fields.contactName || '',
     issuedBy: order.issuedBy,
-    issuedAt: order.issuedAt,
+    issuedAt: order.issueSignature?.at || order.issuedAt, // the issue date is when we signed
     issuerSigned: Boolean(order.issueSignature?.at),
     expiresAt: accepted ? null : order.signToken.expiresAt,
     accepted: accepted ? { name: order.acceptedName, at: order.acceptedAt } : null,
     // Section 9, as on the document (signed* = there's a signature picture).
     issue: {
-      section: SECTIONS.length + 1, // its number on the document
+      section: typeOf(order.type).sections.length + 1, // its number on the document
       issuedName: order.issuedBy, issuedAt: order.issueSignature?.at || order.issuedAt, issuedSigned: Boolean(order.issueSignature?.image?.length),
       acceptedName: order.acceptedName || '', acceptedAt: order.acceptedAt || null, acceptedSigned: Boolean(order.acceptSignature?.image?.length),
     },
-    sections: printedSections(fields),
+    sections: printedSections(fields, order.type),
   }
 }
 
@@ -105,7 +106,7 @@ router.post('/:token/sign', async (req, res, next) => {
     if (!signed) return res.status(409).json({ error: 'This works order has just changed. Reload the page.' })
     await Activity.create({
       type: 'installation',
-      text: 'Works order ' + signed.displayNo + ' accepted by ' + signed.subcontractorName + ' (signed online by ' + name + ')',
+      text: (signed.type === 'scaffolding' ? 'Scaffolding works order ' : 'Works order ') + signed.displayNo + ' accepted by ' + signed.subcontractorName + ' (signed online by ' + name + ')',
       refId: signed.installation,
       by: name,
     })

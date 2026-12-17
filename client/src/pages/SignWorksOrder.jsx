@@ -38,7 +38,7 @@ export default function SignWorksOrder() {
       const blob = await api.public.blob(path + '/document' + (format === 'pdf' ? '?format=pdf' : ''))
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = 'Works Order ' + order.displayNo + '.' + format
+      a.download = (order.title || 'Works Order ' + order.displayNo) + '.' + format
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 1000)
     } catch (err) { setDownloadError(err.message) } finally { setBusy('') }
@@ -65,7 +65,7 @@ export default function SignWorksOrder() {
           </Card>
         ) : !order ? <Loading /> : (
           <div className="space-y-4">
-            <Card title={'Works Order ' + order.displayNo} action={
+            <Card title={order.title || 'Works Order ' + order.displayNo} action={
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="btn-secondary text-xs px-2.5 py-1" onClick={() => download('pdf')} disabled={Boolean(busy)}>{busy === 'download-pdf' ? 'Making PDF...' : 'Download PDF'}</button>
                 <button type="button" className="btn-secondary text-xs px-2.5 py-1" onClick={() => download('docx')} disabled={Boolean(busy)}>{busy === 'download-docx' ? 'Preparing...' : 'Download Word file'}</button>
@@ -125,7 +125,7 @@ export default function SignWorksOrder() {
                   </div>
                   <label className="flex items-start gap-2 text-sm text-slate-700">
                     <input type="checkbox" className="mt-1" checked={form.agree} onChange={(e) => setForm({ ...form, agree: e.target.checked })} />
-                    <span>I have read Works Order {order.displayNo} and accept it on behalf of {order.subcontractorName}, and I agree to sign it electronically.</span>
+                    <span>I have read {order.title || 'Works Order ' + order.displayNo} and accept it on behalf of {order.subcontractorName}, and I agree to sign it electronically.</span>
                   </label>
                   <p className="text-xs text-slate-500">
                     Your name, signature, the date and time, and your IP address are recorded with the works order, and a signed copy is emailed to you.

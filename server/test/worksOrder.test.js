@@ -2,23 +2,55 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { unzipSync, strFromU8 } from 'fflate'
 import { deflateSync } from 'node:zlib'
-import { FIELDS, SECTIONS, cleanFields, designChanges, designFields, fieldsFromJob, missingFields, printedSections, signatureImage, supervisorFor, worksOrderDocx } from '../src/worksOrder.js'
+import { SECTIONS, TYPES, cleanFields, fieldsOf, designChanges, designFields, fieldsFromJob, missingFields, printedSections, signatureImage, supervisorFor, worksOrderDocx } from '../src/worksOrder.js'
 import { isSignToken, newSignToken, sha256 } from '../src/worksOrderSigning.js'
 import { buildMessage, isEmail } from '../src/gmail.js'
 
-const documentXml = (fields) => strFromU8(unzipSync(new Uint8Array(worksOrderDocx(fields)))['word/document.xml'])
+const documentXml = (fields, type) => strFromU8(unzipSync(new Uint8Array(worksOrderDocx(fields, {}, type)))['word/document.xml'])
 
 test('every field on the form is printed in the document, and nothing is left unfilled', () => {
-  for (const f of Object.values(FIELDS)) {
-    const options = f.options ? Object.keys(f.options) : f.type === 'tick' ? ['yes'] : null
-    if (options) {
-      for (const o of options) assert.equal(documentXml({ [f.key]: o }).split('☒').length - 1, 1, f.key + '=' + o)
-    } else {
-      const [value, shown] = f.type === 'date' ? ['2026-12-25', '25/12/2026'] : f.type === 'money' ? ['1234.50', '£1,234.50'] : ['~' + f.key + '~', '~' + f.key + '~']
-      assert.ok(documentXml({ [f.key]: value }).includes(shown), f.key)
+  for (const type of Object.keys(TYPES)) {
+    for (const f of Object.values(fieldsOf(type))) {
+      const options = f.options ? Object.keys(f.options) : f.type === 'tick' ? ['yes'] : null
+      if (options) {
+        for (const o of options) assert.equal(documentXml({ [f.key]: o }, type).split('☒').length - 1, 1, type + ': ' + f.key + '=' + o)
+      } else {
+        const [value, shown] = f.type === 'date' ? ['2026-12-25', '25/12/2026'] : f.type === 'money' ? ['1234.50', '£1,234.50'] : ['~' + f.key + '~', '~' + f.key + '~']
+        assert.ok(documentXml({ [f.key]: value }, type).includes(shown), type + ': ' + f.key)
+      }
     }
+    const blank = documentXml({}, type)
+    assert.ok(!blank.includes('{{'), type)
+    assert.ok(!blank.includes('Client phone') && !blank.includes('APEX'), type)
   }
-  assert.ok(!documentXml({}).includes('{{'))
+})
+
+test('a scaffolding works order has its own form and document', () => {
+  assert.ok(documentXml({ acceptedBy: 'Scaff Co' }, 'scaffolding').includes('Accepted by Scaff Co'))
+  assert.ok(documentXml({ acceptedBy: 'Roof Co' }).includes('Accepted by Roof Co'))
+  assert.ok(documentXml({}, 'scaffolding').includes('Scaffold requirements'))
+  assert.deepEqual(cleanFields({ elevFront: 'yes', ties: 'site', workSolar: 'yes', price: '900', erectBy: '2026-12-20' }, 'scaffolding'),
+    { elevFront: 'yes', ties: 'site', price: '900.00', erectBy: '2026-12-20' })
+  assert.deepEqual(missingFields({}, 'scaffolding'), ['Watten Power contact', 'Client name', 'Site address and postcode', 'Description / drawing ref.', 'Erect and hand over by', 'Agreed price £ (excl. VAT)'])
+  assert.equal(TYPES.scaffolding.sections.length, 7) // so "Issue and acceptance" is section 8, as on the template
+
+  const f = fieldsFromJob({
+    type: 'scaffolding',
+    job: { products: ['solar'], address: '2 Low Rd', postcode: 'NN2 2BB', installDate: new Date('2026-12-21'), scaffolding: { upDate: new Date('2026-12-18'), downDate: new Date('2027-01-08'), notes: 'Front and rear' } },
+    client: { name: 'C' },
+    survey: { answers: { propertyType: 'Detached', scaffold: 'Narrow side passage' } },
+    user: { name: 'Sam', email: 'sam@wattenpower.co.uk' },
+  })
+  assert.deepEqual(f, {
+    wpContact: 'Sam', wpDetails: 'sam@wattenpower.co.uk', clientName: 'C', siteAddress: '2 Low Rd, NN2 2BB', propertyType: 'Detached',
+    description: 'Front and rear', erectBy: '2026-12-18', startDate: '2026-12-21', hireWeeks: '3', strikeDate: '2027-01-08',
+    instructions: 'From the site survey: Narrow side passage',
+  })
+
+  const rows = Object.fromEntries(printedSections({ elevFront: 'yes', elevRear: 'yes', typeTower: 'yes', ties: 'site' }, 'scaffolding').flatMap((s) => s.rows.map((r) => [r.label, r.value])))
+  assert.equal(rows.Elevations, 'Front, Rear')
+  assert.equal(rows['Scaffold type'], 'Tower')
+  assert.equal(rows['Tie positions agreed'], 'To be agreed on site')
 })
 
 test('typed text cannot break or rewrite the document', () => {
@@ -141,7 +173,7 @@ test('the signing page shows the form as printed', () => {
   const sections = printedSections({ clientName: 'Jo', workSolar: 'yes', panelsModel: 'Aiko 450', panelsBy: 'wp', price: '1000', startDate: '2026-12-25' })
   const rows = Object.fromEntries(sections.flatMap((s) => s.rows.map((r) => [r.label, r.value])))
   assert.equal(rows['Client name'], 'Jo')
-  assert.equal(rows['Solar PV roof installation'], 'Yes')
+  assert.equal(rows['Type of work'], 'Solar PV roof installation')
   assert.equal(rows['Solar PV panels – make and model'], 'Aiko 450')
   assert.equal(rows['Solar PV panels – supplied by'], 'Watten Power')
   assert.equal(rows['Agreed price £ (excl. VAT)'], '£1,000.00')
@@ -157,4 +189,33 @@ test('signing links are random and only their hash is kept', () => {
   assert.ok(!JSON.stringify(a.record).includes(a.token))
   assert.equal(a.record.expiresAt.toISOString(), '2026-01-31T00:00:00.000Z')
   assert.ok(!isSignToken(a.token + 'x') && !isSignToken('../../etc'))
+})
+
+test('scaffolding hire dates follow the stage it has reached', async () => {
+  const { hireDates } = await import('../src/worksOrderService.js')
+  const d1 = new Date('2026-12-18'); const d2 = new Date('2027-01-04'); const d3 = new Date('2027-01-07')
+  let h = hireDates({}, 'Hired', d1)
+  assert.deepEqual(h, { hiredAt: d1, removalRequestedAt: undefined, removedAt: undefined })
+  h = hireDates(h, 'Pending removal', d2)
+  h = hireDates(h, 'Removed', d3)
+  assert.deepEqual(h, { hiredAt: d1, removalRequestedAt: d2, removedAt: d3 })
+  // Back a stage: the later dates go, the earlier stay.
+  assert.deepEqual(hireDates(h, 'Hired', d3), { hiredAt: d1, removalRequestedAt: undefined, removedAt: undefined })
+  assert.deepEqual(hireDates(h, 'Accepted', d3), { hiredAt: undefined, removalRequestedAt: undefined, removedAt: undefined })
+})
+
+test('the issue date is the date Watten Power signed, else the date it was sent', async () => {
+  const { allFields } = await import('../src/worksOrderSigning.js')
+  const order = { fields: new Map(), status: 'Issued', displayNo: 'WO-1', issuedAt: new Date('2026-12-16T09:00:00Z'), issuedBy: 'Alex', issueSignature: { name: 'Alex', at: new Date('2026-12-14T15:00:00Z') } }
+  const f = allFields(order)
+  assert.equal(f.dateIssued, '2026-12-14')
+  assert.equal(f.issueDate, '2026-12-14')
+  assert.equal(allFields({ ...order, issueSignature: undefined }).dateIssued, '2026-12-16') // issued before e-signatures
+})
+
+test('the signing page shows the order number and date issued in section 1', () => {
+  for (const type of ['installation', 'scaffolding']) {
+    const [details] = printedSections({ orderNo: 'WO-2026-01', dateIssued: '2026-12-14', subcontractorName: 'Hidden' }, type)
+    assert.deepEqual(details.rows, [{ label: 'Works Order No.', value: 'WO-2026-01' }, { label: 'Date issued', value: '14/12/2026' }])
+  }
 })

@@ -7,20 +7,26 @@ import SignaturePad from '../components/SignaturePad'
 import IssueAcceptance from '../components/IssueAcceptance'
 import { PageHeader, Card, Table, Badge, SearchInput, Select, Field, Modal, Banner, Loading, useFetch } from '../components/ui'
 
-// Jobs > Works Orders: the instruction sent to a subcontractor to do a job. One
-// is drafted when a quotation is accepted; staff choose the subcontractor and
-// price, and emailing it (through Gmail) issues it. The form's fields come from
+// Jobs > Works Orders: the instruction sent to a subcontractor to do a job. An
+// installation one is drafted when a quotation is accepted; a scaffolding one,
+// for the scaffolder, is added from the job. Staff choose who it's for and the
+// price, and emailing it (through Gmail) issues it. Each kind's form comes from
 // the server (server/src/worksOrder.js, GET /works-orders/config).
 
-const TONE = { Draft: 'amber', Issued: 'blue', Accepted: 'green', Cancelled: 'red' }
+const TONE = { Draft: 'amber', Issued: 'blue', Accepted: 'green', Hired: 'violet', 'Pending removal': 'amber', Removed: 'slate', Cancelled: 'red' }
+// Scaffolding only, once accepted: the scaffold's hire (POST /works-orders/:id/hire).
+const HIRE = ['Accepted', 'Hired', 'Pending removal', 'Removed']
+const isAccepted = (status) => HIRE.includes(status)
 const StatusBadge = ({ status }) => <Badge tone={TONE[status]}>{status}</Badge>
+const TYPE_LABEL = { installation: 'Installation', scaffolding: 'Scaffolding' }
+const TypeBadge = ({ type }) => <Badge tone={type === 'scaffolding' ? 'violet' : 'slate'}>{TYPE_LABEL[type] || 'Installation'}</Badge>
 
 /** format: 'docx' (Word) or 'pdf'. */
 async function downloadDocument(order, format = 'docx') {
   const blob = await api.blob('/works-orders/' + order._id + '/document' + (format === 'pdf' ? '?format=pdf' : ''))
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = 'Works Order ' + order.displayNo + '.' + format
+  a.download = (order.title || 'Works Order ' + order.displayNo) + '.' + format
   document.body.appendChild(a)
   a.click()
   a.remove()
@@ -33,14 +39,16 @@ export function WorksOrdersList() {
   const navigate = useNavigate()
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All')
-  const { data, loading, error } = useFetch('/works-orders' + qs({ q, status }))
+  const [type, setType] = useState('All')
+  const { data, loading, error } = useFetch('/works-orders' + qs({ q, status, type }))
   return (
     <>
-      <PageHeader title="Works Orders" subtitle="Drafted when a quotation is accepted, then emailed to the subcontractor" />
+      <PageHeader title="Works Orders" subtitle="Installation works orders are drafted when a quotation is accepted; scaffolding ones are added from the job. Both are emailed to the subcontractor." />
       <Banner>{error}</Banner>
       <Card bodyClass="">
         <div className="flex flex-wrap gap-2 p-4 border-b border-slate-200">
           <SearchInput value={q} onChange={setQ} placeholder="Search number, subcontractor, client, site..." />
+          <Select value={type} onChange={setType} options={[{ value: 'All', label: 'Any kind' }, ...Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label }))]} />
           <Select value={status} onChange={setStatus} options={[{ value: 'All', label: 'Any status' }, ...Object.keys(TONE)]} />
         </div>
         {loading && !data ? <Loading /> : (
@@ -50,10 +58,11 @@ export function WorksOrdersList() {
             onRowClick={(o) => navigate('/works-orders/' + o._id)}
             columns={[
               { key: 'displayNo', header: 'Works order', render: (o) => <span className="font-medium text-slate-900">{o.displayNo}</span> },
+              { key: 'type', header: 'Kind', render: (o) => <TypeBadge type={o.type} /> },
               { key: 'client', header: 'Client', render: (o) => o.client?.name || '--' },
               { key: 'installation', header: 'Job', render: (o) => o.installation?.installNo || '--' },
               { key: 'subcontractorName', header: 'Subcontractor', render: (o) => o.subcontractorName || <span className="text-slate-400">Not chosen</span> },
-              { key: 'startDate', header: 'Start', render: (o) => shortDate(o.startDate) },
+              { key: 'startDate', header: 'Start / scaffold up', render: (o) => shortDate(o.startDate) },
               { key: 'price', header: 'Price (ex VAT)', render: (o) => (o.price ? money(Number(o.price)) : '--') },
               { key: 'status', header: 'Status', render: (o) => <StatusBadge status={o.status} /> },
             ]}
@@ -71,29 +80,39 @@ export function WorksOrdersCard({ installationId }) {
   const { can } = useAuth()
   const navigate = useNavigate()
   const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState('')
   const { data } = useFetch('/works-orders?installation=' + installationId)
-  const create = async () => {
-    setBusy(true)
+  // type: installation (to the subcontractor doing the job) or scaffolding (to the scaffolder).
+  const create = async (type) => {
+    setBusy(type)
     try {
-      const order = await api.post('/works-orders', { installationId })
+      const order = await api.post('/works-orders', { installationId, type })
       navigate('/works-orders/' + order._id)
-    } catch (err) { setError(err.message); setBusy(false) }
+    } catch (err) { setError(err.message); setBusy('') }
   }
   const items = data?.items || []
   return (
     <Card
       title="Works orders"
-      action={can('worksOrders', 'create') && <button className="btn-secondary text-xs px-2.5 py-1" disabled={busy} onClick={create}>{busy ? 'Creating...' : '+ New'}</button>}
     >
       <Banner onDismiss={() => setError('')}>{error}</Banner>
+      {can('worksOrders', 'create') && (
+        <div className="mb-3 flex flex-wrap gap-2">
+          <button className="btn-secondary text-xs px-2.5 py-1" disabled={Boolean(busy)} onClick={() => create('installation')} title="A works order for the subcontractor doing the installation">
+            {busy === 'installation' ? 'Creating...' : '+ Subcontractor works order'}
+          </button>
+          <button className="btn-secondary text-xs px-2.5 py-1" disabled={Boolean(busy)} onClick={() => create('scaffolding')} title="A works order for the scaffolder">
+            {busy === 'scaffolding' ? 'Creating...' : '+ Scaffolding works order'}
+          </button>
+        </div>
+      )}
       {!items.length ? <p className="text-sm text-slate-400">None for this job.</p> : (
         <ul className="space-y-2">
           {items.map((o) => (
             <li key={o._id} className="flex items-start justify-between gap-2 text-sm">
               <span className="min-w-0">
                 <Link to={'/works-orders/' + o._id} className="font-medium text-brand-600 hover:underline">{o.displayNo}</Link>
-                <span className="block text-xs text-slate-500">{o.subcontractorName || 'No subcontractor yet'}</span>
+                <span className="block text-xs text-slate-500">{TYPE_LABEL[o.type] || 'Installation'} · {o.subcontractorName || (o.type === 'scaffolding' ? 'No scaffolder yet' : 'No subcontractor yet')}</span>
               </span>
               <StatusBadge status={o.status} />
             </li>
@@ -127,7 +146,10 @@ function WorksOrderPage({ initial, config }) {
   const canEdit = can('worksOrders', 'update')
   const draft = order.status === 'Draft'
   const editing = canEdit && draft
-  const subs = useFetch(editing && can('subcontractors') ? '/subcontractors?status=Active' : null)
+  const scaffolding = order.type === 'scaffolding'
+  const sections = (config.types?.[order.type] || config).sections
+  const who = scaffolding ? 'Scaffolder' : 'Subcontractor'
+  const subs = useFetch(editing && can('subcontractors') ? '/subcontractors?status=Active' + (scaffolding ? '&trade=scaffolding' : '') : null)
   const engineers = useFetch(editing && can('engineers') ? '/engineers?limit=200' : null)
   const dirty = Object.keys(edits).length > 0
   const path = '/works-orders/' + order._id
@@ -233,7 +255,7 @@ function WorksOrderPage({ initial, config }) {
     at: order.acceptedAt,
     signed: Boolean(theirs),
     note: theirs ? (theirs.witnessedBy ? 'Signed in person, with ' + theirs.witnessedBy + '.' : 'Signed online.')
-      : order.status === 'Accepted' ? 'Signed on paper (copy recorded by staff).'
+      : isAccepted(order.status) ? 'Signed on paper (copy recorded by staff).'
         : order.status === 'Issued' ? (order.signLink ? 'Waiting for ' + (order.fields.contactName || order.subcontractorName) + ' to sign online. The link was sent to ' + order.signLink.to + '.' : 'No signing link is open. Send it again for a new one.')
           : order.status === 'Draft' ? 'The subcontractor signs once it’s sent: online from the link in the email, or here in person.' : '',
     action: canEdit && order.status === 'Issued' && (
@@ -246,7 +268,7 @@ function WorksOrderPage({ initial, config }) {
 
   return (
     <>
-      <PageHeader title={'Works Order ' + order.displayNo} subtitle={order.client?.name}>
+      <PageHeader title={order.title || 'Works Order ' + order.displayNo} subtitle={order.client?.name}>
         <Link to="/works-orders" className="btn-secondary">Back</Link>
         <button className="btn-secondary" onClick={() => download('pdf')} disabled={Boolean(busy)}>{busy === 'download-pdf' ? 'Making PDF...' : 'Download PDF'}</button>
         <button className="btn-secondary" onClick={() => download('docx')} disabled={Boolean(busy)}>{busy === 'download-docx' ? 'Preparing...' : 'Download Word file'}</button>
@@ -254,7 +276,7 @@ function WorksOrderPage({ initial, config }) {
         {canEdit && !draft && order.status !== 'Cancelled' && (
           <>
             <button className="btn-secondary text-red-600 hover:bg-red-50" onClick={cancel} disabled={Boolean(busy)}>Cancel order</button>
-            <button className="btn-secondary" onClick={revise} disabled={Boolean(busy)}>Revise</button>
+            {['Issued', 'Accepted'].includes(order.status) && <button className="btn-secondary" onClick={revise} disabled={Boolean(busy)}>Revise</button>}
             <button className="btn-secondary" onClick={openSend} disabled={Boolean(busy)}>Send again</button>
           </>
         )}
@@ -267,21 +289,31 @@ function WorksOrderPage({ initial, config }) {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          {config.sections.map((section, i) => (
+          {sections.map((section, i) => (
             <Card
               key={section.title}
               title={i + 1 + '. ' + section.title}
               action={i === 0 && editing && <button type="button" className="btn-secondary text-xs px-2.5 py-1" onClick={fill} disabled={Boolean(busy)}>Fill blanks from the job</button>}
             >
               {i === 0 && (
+                <div className="mb-4 grid gap-4 sm:grid-cols-2">
+                  <Field label="Works Order No."><input className="input" value={order.displayNo} disabled readOnly /></Field>
+                  <Field label="Date issued">
+                    <input className="input" value={order.dateIssued ? shortDate(order.dateIssued) : ''} placeholder={draft ? 'The date you sign it' : ''} disabled readOnly />
+                  </Field>
+                  {order.dateIssued && <p className="-mt-2 text-xs text-slate-500 sm:col-span-2">The date Watten Power signed it{draft ? ' (signed in section ' + (sections.length + 1) + ')' : ''}.</p>}
+                </div>
+              )}
+              {i === 0 && (
                 <div className="mb-4">
-                  <Field label="Subcontractor" required>
+                  <Field label={who} required>
                     <select className="input" value={order.subcontractor || ''} onChange={(e) => pick({ subcontractor: e.target.value })} disabled={!subs.data || Boolean(busy)}>
                       <option value="">Not chosen</option>
                       {order.subcontractor && !subs.data?.items.some((s) => s._id === order.subcontractor) && <option value={order.subcontractor}>{order.subcontractorName}</option>}
                       {(subs.data?.items || []).map((s) => <option key={s._id} value={s._id}>{s.name}{s.compliance.status === 'notCompliant' ? ' (not compliant)' : ''}</option>)}
                     </select>
                   </Field>
+                  {scaffolding && editing && subs.data && !subs.data.items.length && <p className="mt-1 text-xs text-slate-500">No active scaffolders yet. Add one under Operations &gt; Scaffolders.</p>}
                   {draft && order.compliance?.status === 'notCompliant' && <p className="mt-1 text-xs text-red-700">Not compliant: {order.compliance.problems.join('; ')}.</p>}
                   {editing && order.subcontractor && (
                     <div className="mt-4">
@@ -302,7 +334,7 @@ function WorksOrderPage({ initial, config }) {
               <SectionFields section={section} scope={scope} />
             </Card>
           ))}
-          <Card title={config.sections.length + 1 + '. Issue and acceptance'}>
+          <Card title={sections.length + 1 + '. Issue and acceptance'}>
             <IssueAcceptance
               loadImage={(kind) => api.blob(path + '/signatures/' + kind)}
               issued={ourSide}
@@ -316,15 +348,19 @@ function WorksOrderPage({ initial, config }) {
             <dl className="space-y-2 text-sm">
               <Row label="Job">{order.installation && <Link to={'/installations/' + order.installation._id} className="text-brand-600 hover:underline">{order.installation.installNo}</Link>}</Row>
               <Row label="Quotation">{order.quotation && (can('quotations') ? <Link to={'/quotations/' + order.quotation._id} className="text-brand-600 hover:underline">{order.quotation.quoteNo}</Link> : order.quotation.quoteNo)}</Row>
-              <Row label="Issued">{order.issuedAt && shortDate(order.issuedAt) + ' by ' + order.issuedBy}</Row>
+              {/* The issue date is when we signed it (as on the document), else when it was sent. */}
+              <Row label="Issued">{order.issuedAt && shortDate(order.signatures?.issued?.at || order.issuedAt) + ' by ' + order.issuedBy}</Row>
               <Row label="Accepted">{order.acceptedAt && shortDate(order.acceptedAt) + ' by ' + order.acceptedName}</Row>
             </dl>
             <Signatures order={order} />
             {draft && order.missing.length > 0 && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Needed before sending: {order.missing.join(', ')}.</p>}
             {order.design.outdated && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">The system design has changed since this was issued. Revise it to send the new details.</p>}
-            {!draft && <p className="mt-3 text-xs text-slate-500">Details are locked.{order.status !== 'Cancelled' ? ' Use Revise to change them.' : ''}</p>}
+            {!draft && <p className="mt-3 text-xs text-slate-500">Details are locked.{['Issued', 'Accepted'].includes(order.status) ? ' Use Revise to change them.' : ''}</p>}
             {canEdit && !config.emailReady && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Gmail isn’t connected yet, so works orders can’t be sent from here. An admin can connect it on the server (see the README).</p>}
           </Card>
+          {scaffolding && isAccepted(order.status) && (
+            <HireCard order={order} canEdit={canEdit} busy={Boolean(busy)} onMove={(status) => setDialog('hire:' + status)} />
+          )}
           {last && (
             <Card title="Emails sent">
               <ul className="space-y-2 text-sm">
@@ -369,6 +405,15 @@ function WorksOrderPage({ initial, config }) {
         <InPersonDialog order={order} onClose={() => setDialog('')}
           onSaved={(saved) => { setOrder(saved); setDialog(''); setNotice(saved.displayNo + ' signed by ' + saved.acceptedName + ' and accepted.') }} />
       )}
+      {dialog.startsWith('hire:') && (
+        <HireDialog order={order} status={dialog.slice(5)} emailReady={config.emailReady} onClose={() => setDialog('')}
+          onSaved={(saved) => {
+            setOrder(saved)
+            setDialog('')
+            setNotice(saved.displayNo + ': ' + saved.status.toLowerCase() + '.' + (saved.emailed ? ' Removal requested from ' + saved.emailed + '.' : ''))
+            setError(saved.jobNote || '')
+          }} />
+      )}
       {dialog === 'accept' && (
         <AcceptDialog order={order} onClose={() => setDialog('')}
           onSaved={(saved) => { setOrder(saved); setDialog(''); setNotice('Acceptance recorded.') }} />
@@ -389,9 +434,9 @@ function Signatures({ order }) {
       <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Signatures</p>
       <ul className="space-y-1.5 text-xs text-slate-700">
         <li className="flex gap-2">{mark(issued)}<span>{issued ? 'Watten Power: signed electronically by ' + issued.name + ', ' + when(issued.at) : 'Watten Power: not signed electronically'}</span></li>
-        <li className="flex gap-2">{mark(order.status === 'Accepted')}<span>
+        <li className="flex gap-2">{mark(isAccepted(order.status))}<span>
           {accepted ? order.subcontractorName + ': signed ' + (accepted.witnessedBy ? 'in person' : 'online') + ' by ' + accepted.name + ', ' + when(accepted.at)
-            : order.status === 'Accepted' ? order.subcontractorName + ': signed copy recorded by staff'
+            : isAccepted(order.status) ? order.subcontractorName + ': signed copy recorded by staff'
               : order.signLink ? 'Waiting for ' + order.subcontractorName + ' to sign online (link sent to ' + order.signLink.to + ', works until ' + shortDate(order.signLink.expiresAt) + ')'
                 : order.subcontractorName + ': no signing link is open. Send it again for a new one, or record a signed copy.'}
         </span></li>
@@ -431,6 +476,8 @@ function SectionFields({ section, scope }) {
   const itemKeys = Object.keys(section.items || {}).flatMap((k) => [k + 'Model', k + 'Qty', k + 'By'])
   const byKey = Object.fromEntries(section.fields.map((f) => [f.key, f]))
   const rest = section.fields.filter((f) => f.type !== 'tick' && !itemKeys.includes(f.key))
+  // Tick boxes, a row per group ("Elevations", "Scaffold type"...).
+  const groups = Object.entries(ticks.reduce((g, f) => ({ ...g, [f.group || '']: [...(g[f.group || ''] || []), f] }), {}))
   return (
     <div className="space-y-4">
       {section.items && Object.entries(section.items).map(([k, label]) => (
@@ -440,15 +487,18 @@ function SectionFields({ section, scope }) {
           {['Model', 'Qty', 'By'].map((part) => <Input key={part} field={byKey[k + part]} scope={scope} hint={label + ': ' + byKey[k + part].label} />)}
         </fieldset>
       ))}
-      {ticks.length > 0 && (
-        <div className="flex flex-wrap gap-x-5 gap-y-2">
-          {ticks.map((f) => (
-            <label key={f.key} className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={scope.value(f.key) === 'yes'} disabled={!scope.editing} onChange={(e) => scope.set(f.key, e.target.checked ? 'yes' : '')} /> {f.label}
-            </label>
-          ))}
-        </div>
-      )}
+      {groups.map(([group, fields]) => (
+        <fieldset key={group}>
+          <legend className="label">{group}</legend>
+          <div className="flex flex-wrap gap-x-5 gap-y-2">
+            {fields.map((f) => (
+              <label key={f.key} className="flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={scope.value(f.key) === 'yes'} disabled={!scope.editing} onChange={(e) => scope.set(f.key, e.target.checked ? 'yes' : '')} /> {f.label}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      ))}
       <div className="grid gap-4 sm:grid-cols-2">
         {rest.map((f) => (f.people ? <PersonField key={f.key} field={f} scope={scope} /> : (
           <label key={f.key} className={'block ' + (f.type === 'textarea' ? 'sm:col-span-2' : '')}>
@@ -556,8 +606,8 @@ function SendDialog({ order, ready, onClose, onUpdated, onSent }) {
         <Field label="Subject" required><input className="input" required maxLength={200} value={form.subject} onChange={set('subject')} /></Field>
         <Field label="Message" required><textarea className="input" required rows={10} maxLength={5000} value={form.message} onChange={set('message')} /></Field>
         <p className="text-xs text-slate-500">
-          Attached: Works Order {order.displayNo}.docx{first || order.signatures?.issued ? ', signed by ' + (first ? 'you' : order.signatures.issued.name) : ''}. Replies go to your own email address.
-          {order.status !== 'Accepted' && (order.eSign
+          Attached: {order.title || 'Works Order ' + order.displayNo}.docx{first || order.signatures?.issued ? ', signed by ' + (first ? 'you' : order.signatures.issued.name) : ''}. Replies go to your own email address.
+          {!isAccepted(order.status) && (order.eSign
             ? ' A private link for them to review and sign it online is added to the end of the email' + (order.emails.length ? '; links in earlier emails stop working.' : '.')
             : ' There’s no link to sign online because the server doesn’t know the web app’s address (set APP_URL).')}
           {first ? ' Sending issues the works order and locks its details.' : ''}
@@ -638,11 +688,86 @@ function InPersonDialog({ order, onClose, onSaved }) {
         <SignaturePad name={form.name} onChange={setSignature} disabled={busy} />
         <label className="flex items-start gap-2 text-sm text-slate-700">
           <input type="checkbox" className="mt-1" checked={form.agree} onChange={(e) => setForm({ ...form, agree: e.target.checked })} />
-          <span>I have read Works Order {order.displayNo} and accept it on behalf of {order.subcontractorName}, and I agree to sign it electronically.</span>
+          <span>I have read {order.title || 'Works Order ' + order.displayNo} and accept it on behalf of {order.subcontractorName}, and I agree to sign it electronically.</span>
         </label>
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
           <button className="btn-primary" disabled={busy || !signature || !form.agree || form.name.trim().length < 2}>{busy ? 'Signing...' : 'Sign and accept'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+// --- Scaffolding hire --------------------------------------------------------------------------------
+
+const HIRE_STEPS = [
+  { status: 'Hired', label: 'On hire', date: 'hiredAt', action: 'Mark on hire', help: 'The scaffold is up and handed over.' },
+  { status: 'Pending removal', label: 'Removal requested', date: 'removalRequestedAt', action: 'Request removal', help: 'We’ve asked for it to be struck (clause 9: within 3 working days).' },
+  { status: 'Removed', label: 'Removed', date: 'removedAt', action: 'Mark removed', help: 'Struck, and the site left clear.' },
+]
+
+/** Where the scaffold's hire has got to, with the next step and a way back. */
+function HireCard({ order, canEdit, busy, onMove }) {
+  const at = HIRE.indexOf(order.status) // 0 = accepted, not up yet
+  const next = HIRE_STEPS[at] // undefined once removed
+  const weeks = order.hire?.hiredAt && Math.max(1, Math.ceil(((order.hire.removedAt ? new Date(order.hire.removedAt) : new Date()) - new Date(order.hire.hiredAt)) / (7 * 86400000)))
+  return (
+    <Card title="Scaffold hire" action={<StatusBadge status={order.status} />}>
+      <ol className="space-y-2 text-sm">
+        {HIRE_STEPS.map((step, i) => {
+          const done = i < at
+          return (
+            <li key={step.status} className="flex items-start gap-2">
+              <span className={'mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ' + (done ? 'bg-emerald-500' : 'bg-slate-300')} />
+              <span className="min-w-0 flex-1">
+                <span className={done ? 'text-slate-900' : 'text-slate-500'}>{step.label}</span>
+                {done && order.hire?.[step.date] && <span className="text-slate-500"> · {shortDate(order.hire[step.date])}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+      {weeks && <p className="mt-3 text-xs text-slate-500">{order.status === 'Removed' ? 'On hire for' : 'On hire so far:'} {weeks} week{weeks === 1 ? '' : 's'}{order.fields.hireWeeks ? ' (agreed ' + order.fields.hireWeeks + ')' : ''}.</p>}
+      {canEdit && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {next && <button type="button" className="btn-primary text-xs px-3 py-1.5" disabled={busy} onClick={() => onMove(next.status)}>{next.action}</button>}
+          {at > 0 && <button type="button" className="btn-secondary text-xs px-3 py-1.5" disabled={busy} onClick={() => onMove(HIRE[at - 1])}>Undo: back to {HIRE[at - 1] === 'Accepted' ? 'accepted' : HIRE_STEPS[at - 2].label.toLowerCase()}</button>}
+        </div>
+      )}
+      <p className="mt-3 text-xs text-slate-500">The job’s scaffolding follows: on hire = up, removed = removed.</p>
+    </Card>
+  )
+}
+
+function HireDialog({ order, status, emailReady, onClose, onSaved }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const step = HIRE_STEPS.find((s) => s.status === status)
+  const back = HIRE.indexOf(status) < HIRE.indexOf(order.status)
+  const removal = status === 'Pending removal' && !back
+  const [form, setForm] = useState({ date: today, email: removal && emailReady })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const save = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try { onSaved(await api.post('/works-orders/' + order._id + '/hire', { status, date: form.date, email: removal && form.email })) } catch (err) { setError(err.message); setBusy(false) }
+  }
+  return (
+    <Modal open onClose={onClose} title={(back ? 'Back to ' + (step?.label.toLowerCase() || 'accepted') : step.action) + ' – ' + order.displayNo}>
+      <form onSubmit={save} className="space-y-4">
+        <Banner>{error}</Banner>
+        <p className="text-sm text-slate-600">{back ? 'This undoes the later stages and clears their dates.' : step.help}</p>
+        {!back && <Field label="Date" required><input className="input" type="date" required max={today} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>}
+        {removal && (
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input type="checkbox" className="mt-1" checked={form.email} disabled={!emailReady} onChange={(e) => setForm({ ...form, email: e.target.checked })} />
+            <span>Email {order.fields.contactName || order.subcontractorName} asking for it to be dismantled and removed{emailReady ? '' : ' (Gmail isn’t connected)'}.</span>
+          </label>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+          <button className="btn-primary" disabled={busy}>{busy ? 'Saving...' : back ? 'Go back' : step.action}</button>
         </div>
       </form>
     </Modal>

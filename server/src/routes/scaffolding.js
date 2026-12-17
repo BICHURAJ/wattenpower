@@ -6,6 +6,7 @@ import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
 import { compliance } from '../subcontractorRules.js'
 import { SCAFFOLD_STATUSES, scaffoldStatus, isOnSite, syncSteps } from '../scaffolding.js'
+import { hireFollowsJob } from '../worksOrderService.js'
 
 // A job's scaffolding (client/src/components/ScaffoldingPanel.jsx). Mounted by
 // routes/installations.js; authorize() has checked installations/update.
@@ -82,6 +83,8 @@ router.put('/:id/scaffolding', async (req, res, next) => {
     job.$locals.fromScaffolding = true
     await job.save()
 
+    // Its scaffolding works order follows: up = on hire, removed = removed.
+    if (record.status !== before) await hireFollowsJob(job, record.status, req.user)
     if (record.status !== before || newId !== oldId) {
       await Activity.create({
         type: 'installation',

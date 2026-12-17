@@ -169,7 +169,7 @@ All endpoints are under `/api` and need a bearer token except where noted.
 | POST | `/installations/:id/dno-notify` | Record the DNO notification |
 | GET/POST | `/installations/:id/certification` | The electrical certificate |
 | POST | `/grants/:id/submit` | Submit the OLEV claim |
-| GET/POST/PUT/DELETE | `/works-orders` | Works orders: list, draft for a job, edit, delete a draft |
+| GET/POST/PUT/DELETE | `/works-orders` | Works orders: list (`?type=`), draft for a job (`type`: installation or scaffolding), edit, delete a draft |
 | GET | `/works-orders/:id/document` | The works order as a Word file, or `?format=pdf` for a PDF |
 | POST | `/works-orders/:id/send`, `/accept`, `/revise`, `/cancel`, `/fill`, `/design` | Email it through Gmail (signed by the sender on first issue), record a signed paper copy, revise, cancel, fill blanks from the job, retake the system design |
 | POST/DELETE | `/works-orders/:id/sign`, POST `/sign-in-person` | Sign or unsign a draft for Watten Power; the subcontractor signs in person (accepts it) |
@@ -211,6 +211,20 @@ the server fills in, `server/src/templates/works-order.docx`, has `{{markers}}`
 in its blank cells. The fields are listed in `server/src/worksOrder.js`.
 "System and products" follows the job's system design while the order is a
 draft, except for details typed in by hand.
+
+**Scaffolding works orders.** On an installation, the Works orders card has
+"+ Subcontractor works order" and "+ Scaffolding works order". A scaffolding
+one uses `docs/Scaffolding_Works_Order_Template_-_Watten_Power.docx`
+(`server/src/templates/scaffolding-works-order.docx`). It can only go to a
+subcontractor with the Scaffolding trade, and it starts with the job's scaffolder
+and dates from the Scaffolding panel. Issuing it books the job's scaffolding with
+that scaffolder, unless a different one is already booked. Signing works the same
+way, in section 8. Once it's accepted, its "Scaffold hire" card moves it on:
+**Hired** (the scaffold is up), **Pending removal** (we've asked for it to be
+struck, optionally by email to the scaffolder) and **Removed**, each with its date
+(`POST /works-orders/:id/hire`). The job's scaffolding status follows (Up,
+Removed), and changing that status in the job's Scaffolding panel moves the
+works order the same way.
 
 **PDF.** "Download PDF" (on the works order page and the signing page) turns
 the filled-in Word file into a PDF with LibreOffice, so it matches the

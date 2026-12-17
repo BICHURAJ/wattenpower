@@ -1,14 +1,14 @@
 import express from 'express'
 import mongoose from 'mongoose'
-import WorksOrder, { WORKS_ORDER_STATUSES } from '../models/WorksOrder.js'
+import WorksOrder, { ACCEPTED_STATUSES, WORKS_ORDER_STATUSES, isAccepted } from '../models/WorksOrder.js'
 import Installation from '../models/Installation.js'
 import Subcontractor from '../models/Subcontractor.js'
 import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
 import { compliance } from '../subcontractorRules.js'
-import { SECTIONS, cleanFields, contactOf, missingFields, signatureImage, subcontractorFields, supervisorFor } from '../worksOrder.js'
-import { DOCX, appUrl, sendDocument, contentHash, draftSignature, emailSignedCopy, fileName, newSignToken, orderDocx, sha256, signUrl, signatureSummary, signerDetails, SIGN_DAYS } from '../worksOrderSigning.js'
-import { createWorksOrder, jobFields, syncDesign } from '../worksOrderService.js'
+import { SECTIONS, TYPES, cleanFields, contactOf, isType, missingFields, signatureImage, subcontractorFields, supervisorFor, typeOf } from '../worksOrder.js'
+import { DOCX, allFields, appUrl, sendDocument, contentHash, draftSignature, emailSignedCopy, fileName, newSignToken, orderDocx, sha256, signUrl, signatureSummary, signerDetails, titleOf, SIGN_DAYS } from '../worksOrderSigning.js'
+import { bookScaffolder, createWorksOrder, hireDates, jobFields, jobFollowsHire, syncDesign } from '../worksOrderService.js'
 import { gmailReady, isEmail, sendMail } from '../gmail.js'
 
 // Jobs > Works Orders (client/src/pages/WorksOrders.jsx). Mounted behind
@@ -42,14 +42,19 @@ async function view(order) {
   // Signature images, the signing link's hash and who-signed-from-where stay on the server.
   const { issueSignature, acceptSignature, signToken, issuedHash, ...plain } = order.toObject({ flattenMaps: true })
   const online = Boolean(appUrl())
+  const kind = typeOf(order.type)
   return {
     ...plain,
+    type: isType(order.type) ? order.type : 'installation',
+    title: titleOf(order),
     displayNo: order.displayNo,
+    // As printed in section 1: when we signed, else when it was sent ('' until then).
+    dateIssued: allFields(order).dateIssued,
     signatures: { issued: signatureSummary(issueSignature, order), accepted: signatureSummary(acceptSignature, order) },
     // The link in the last email, while it can still be used.
     signLink: order.status === 'Issued' && signToken?.expiresAt > new Date() ? { to: signToken.to, expiresAt: signToken.expiresAt } : null,
     eSign: online,
-    missing: [...(order.subcontractor ? [] : ['Subcontractor']), ...missingFields(fields)],
+    missing: [...(order.subcontractor ? [] : [order.type === 'scaffolding' ? 'Scaffolder' : 'Subcontractor']), ...missingFields(fields, order.type)],
     design,
     contact: contact?._id || null,
     contacts: (sub?.contacts || []).map(({ _id, name, role, phone, email, primary }) => ({ _id, name, role, phone, email, primary })),
@@ -57,22 +62,26 @@ async function view(order) {
     email: {
       to: contact?.email || sub?.email || '',
       // No client name or address here: they're in the attachment.
-      subject: 'Works Order ' + order.displayNo + ' – Watten Power',
+      subject: titleOf(order) + ' – Watten Power',
       message: 'Hello' + (fields.contactName ? ' ' + fields.contactName.split(' ')[0] : '') + ',\n\n' +
-        'Please find attached Works Order ' + order.displayNo + (fields.startDate ? ', starting ' + fields.startDate.split('-').reverse().join('/') : '') + '.\n\n' +
-        (online ? 'Please check the details and accept the works by signing it online, using the link at the end of this email.\n\n' : 'Please check the details, sign section 9 and return it to accept the works.\n\n') +
+        'Please find attached ' + titleOf(order) + (order.type === 'scaffolding'
+          ? (fields.erectBy ? ', with the scaffold to be up by ' + fields.erectBy.split('-').reverse().join('/') : '')
+          : (fields.startDate ? ', starting ' + fields.startDate.split('-').reverse().join('/') : '')) + '.\n\n' +
+        (online ? 'Please check the details and accept the works by signing it online, using the link at the end of this email.\n\n' : 'Please check the details, sign section ' + (kind.sections.length + 1) + ' and return it to accept the works.\n\n') +
         'If anything needs changing, reply to this email.\n\nKind regards,\n' + (fields.wpContact ? fields.wpContact + '\n' : '') + 'Watten Power',
     },
   }
 }
 
+const formOf = (sections) => sections.map((s) => ({ ...s, fields: s.fields.filter((f) => !f.auto) }))
 router.get('/config', (req, res) => res.json({
-  sections: SECTIONS.map((s) => ({ ...s, fields: s.fields.filter((f) => !f.auto) })),
+  sections: formOf(SECTIONS), // the installation form, as before
+  types: Object.fromEntries(Object.entries(TYPES).map(([k, t]) => [k, { label: t.label, title: t.title, sections: formOf(t.sections) }])),
   statuses: WORKS_ORDER_STATUSES,
   emailReady: gmailReady(),
 }))
 
-// List: ?installation=, ?status=, ?q= (number, subcontractor, client, site)
+// List: ?installation=, ?status=, ?type=, ?q= (number, subcontractor, client, site)
 router.get('/', async (req, res, next) => {
   try {
     const filter = {}
@@ -81,6 +90,9 @@ router.get('/', async (req, res, next) => {
       filter.installation = req.query.installation
     }
     if (WORKS_ORDER_STATUSES.includes(req.query.status)) filter.status = req.query.status
+    // Orders from before there were kinds have no type: they're installation ones.
+    if (req.query.type === 'scaffolding') filter.type = 'scaffolding'
+    else if (req.query.type === 'installation') filter.type = { $ne: 'scaffolding' }
     const q = String(req.query.q || '').trim().slice(0, 100)
     if (q) {
       const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
@@ -91,12 +103,13 @@ router.get('/', async (req, res, next) => {
       items: items.map((o) => ({
         _id: o._id,
         displayNo: o.displayNo,
+        type: o.type === 'scaffolding' ? 'scaffolding' : 'installation',
         status: o.status,
         installation: o.installation,
         client: o.client,
         subcontractor: o.subcontractor,
         subcontractorName: o.subcontractorName,
-        startDate: o.fields.get('startDate') || '',
+        startDate: o.fields.get(o.type === 'scaffolding' ? 'erectBy' : 'startDate') || '',
         price: o.fields.get('price') || '',
         issuedAt: o.issuedAt,
       })),
@@ -111,10 +124,13 @@ router.get('/:id', async (req, res, next) => {
   } catch (err) { next(err) }
 })
 
-// Another works order for a job: { installationId }. (The first is drafted when its quote is accepted.)
+// Another works order for a job: { installationId, type: installation | scaffolding }.
+// (The first installation one is drafted when its quote is accepted.)
 router.post('/', async (req, res, next) => {
   try {
-    const order = isId(req.body?.installationId) ? await createWorksOrder(req.body.installationId, req.user) : null
+    const type = req.body?.type || 'installation'
+    if (!isType(type)) return res.status(400).json({ error: 'Choose the kind of works order.' })
+    const order = isId(req.body?.installationId) ? await createWorksOrder(req.body.installationId, req.user, type) : null
     if (!order) return res.status(404).json({ error: 'Installation not found' })
     res.status(201).json(await view(order))
   } catch (err) { next(err) }
@@ -133,25 +149,29 @@ router.put('/:id', async (req, res, next) => {
     const order = await load(req, res)
     if (!order || !draftOnly(order, res)) return
     const b = req.body || {}
-    if (b.fields && typeof b.fields === 'object') for (const [k, v] of Object.entries(cleanFields(b.fields))) order.fields.set(k, v)
+    if (b.fields && typeof b.fields === 'object') for (const [k, v] of Object.entries(cleanFields(b.fields, order.type))) order.fields.set(k, v)
     if ('subcontractor' in b && String(b.subcontractor || '') !== String(order.subcontractor || '')) {
       const sub = isId(b.subcontractor) ? await Subcontractor.findById(b.subcontractor).lean() : null
       if (b.subcontractor && !sub) return res.status(404).json({ error: 'Subcontractor not found' })
-      const [from, job] = await Promise.all([
-        order.subcontractor ? Subcontractor.findById(order.subcontractor).select('contacts').lean() : null,
-        Installation.findById(order.installation).select('engineer').populate('engineer', 'name').lean(),
-      ])
-      order.fields.set('supervisor', supervisorFor(order.fields.get('supervisor'), { from, to: sub, engineer: job?.engineer?.name }))
+      if (order.type === 'scaffolding') {
+        if (sub && !sub.trades?.includes('scaffolding')) return res.status(400).json({ error: sub.name + ' isn’t listed as a scaffolder. Add the Scaffolding trade to them first.' })
+      } else {
+        const [from, job] = await Promise.all([
+          order.subcontractor ? Subcontractor.findById(order.subcontractor).select('contacts').lean() : null,
+          Installation.findById(order.installation).select('engineer').populate('engineer', 'name').lean(),
+        ])
+        order.fields.set('supervisor', supervisorFor(order.fields.get('supervisor'), { from, to: sub, engineer: job?.engineer?.name }))
+      }
       order.subcontractor = sub?._id
       order.subcontractorName = sub?.name
       order.contact = contactOf(sub)?._id
-      for (const [k, v] of Object.entries(cleanFields(subcontractorFields(sub)))) order.fields.set(k, v)
+      for (const [k, v] of Object.entries(cleanFields(subcontractorFields(sub), order.type))) order.fields.set(k, v)
     }
     if (b.contact) {
       const sub = order.subcontractor ? await Subcontractor.findById(order.subcontractor).lean() : null
       if (!sub?.contacts?.some((c) => String(c._id) === String(b.contact))) return res.status(404).json({ error: 'That person isn’t one of the subcontractor’s contacts.' })
       order.contact = b.contact
-      const { contactName, contactDetails } = cleanFields(subcontractorFields(sub, b.contact))
+      const { contactName, contactDetails } = cleanFields(subcontractorFields(sub, b.contact), order.type)
       order.fields.set('contactName', contactName)
       order.fields.set('contactDetails', contactDetails)
     }
@@ -165,7 +185,7 @@ router.post('/:id/fill', async (req, res, next) => {
   try {
     const order = await load(req, res)
     if (!order || !draftOnly(order, res)) return
-    const found = await jobFields(order.installation, req.user)
+    const found = await jobFields(order.installation, req.user, order.type)
     if (!found) return res.status(404).json({ error: 'Installation not found' })
     for (const [k, v] of Object.entries(found.fields)) if (!order.fields.get(k)) order.fields.set(k, v)
     await order.save()
@@ -301,9 +321,9 @@ router.post('/:id/send', async (req, res, next) => {
         if (!own || String(own.userId) !== String(req.user._id)) return res.status(400).json({ error: 'Sign the works order before sending it.' })
         signature = own
       }
-      const missing = missingFields(Object.fromEntries(order.fields))
+      const missing = missingFields(Object.fromEntries(order.fields), order.type)
       const sub = order.subcontractor ? await Subcontractor.findById(order.subcontractor).lean() : null
-      if (!sub) missing.unshift('Subcontractor')
+      if (!sub) missing.unshift(order.type === 'scaffolding' ? 'Scaffolder' : 'Subcontractor')
       if (missing.length) return res.status(400).json({ error: 'Fill in before sending: ' + missing.join(', ') + '.' })
       if (sub.status !== 'Active') return res.status(409).json({ error: sub.name + ' is ' + sub.status.toLowerCase() + '.' })
       const check = compliance(sub)
@@ -328,10 +348,10 @@ router.post('/:id/send', async (req, res, next) => {
       : signature && { name: req.user.name, at: now, ...signature, ...signerDetails(req), email: req.user.email, userId: req.user._id }
     const data = orderDocx(claimed, first ? { at: now, by: req.user.name, signature: issueSignature } : {})
     // Until it's accepted, a link to review and sign it online.
-    const base = claimed.status !== 'Accepted' && appUrl()
+    const base = !isAccepted(claimed.status) && appUrl()
     const link = base ? newSignToken(to, now) : null
     const text = link
-      ? message + '\n\n——\nReview and sign Works Order ' + claimed.displayNo + ' online:\n' + signUrl(base, link.token) +
+      ? message + '\n\n——\nReview and sign ' + titleOf(claimed) + ' online:\n' + signUrl(base, link.token) +
         '\nThis link is for you only and works for ' + SIGN_DAYS + ' days.' + (first ? '' : ' Links in earlier emails no longer work.')
       : message
     const messageId = await sendMail({
@@ -352,8 +372,9 @@ router.post('/:id/send', async (req, res, next) => {
     sent.sendingAt = undefined
     await sent.save()
 
-    // They're now one of the job's subcontractors.
-    if (first) {
+    // A scaffolder is booked on the job's scaffolding; anyone else is now one of the job's subcontractors.
+    if (first && sent.type === 'scaffolding') await bookScaffolder(sent, req.user)
+    else if (first) {
       await Installation.updateOne(
         { _id: sent.installation, 'subcontractors.subcontractor': { $ne: sent.subcontractor } },
         { $push: { subcontractors: { subcontractor: sent.subcontractor, name: sent.subcontractorName, work: 'Works order ' + sent.orderNo, assignedAt: now, assignedBy: req.user.name } } },
@@ -361,7 +382,7 @@ router.post('/:id/send', async (req, res, next) => {
     }
     await Activity.create({
       type: 'installation',
-      text: 'Works order ' + sent.displayNo + (first ? ' issued to ' : ' sent again to ') + sent.subcontractorName + warning,
+      text: (sent.type === 'scaffolding' ? 'Scaffolding works order ' : 'Works order ') + sent.displayNo + (first ? ' issued to ' : ' sent again to ') + sent.subcontractorName + warning,
       refId: sent.installation,
       by: req.user.name,
     })
@@ -392,6 +413,59 @@ router.post('/:id/accept', async (req, res, next) => {
     if (Number.isNaN(date.getTime()) || date > new Date()) return res.status(400).json({ error: 'Enter the date it was signed.' })
     // Signed on paper: the online link is no longer needed.
     await moveTo(order, { status: 'Accepted', acceptedName: name, acceptedAt: date, signToken: undefined }, 'Works order ' + order.displayNo + ' accepted by ' + order.subcontractorName + ' (signed copy received)', req, res)
+  } catch (err) { next(err) }
+})
+
+// A scaffolding works order's hire, once accepted: { status: Accepted | Hired |
+// Pending removal | Removed, date? (when, default now), email? (Pending removal:
+// email the scaffolder asking for it to be struck) }. Going back a stage undoes
+// it. The job's scaffolding status follows (jobFollowsHire): the answer's
+// `jobNote` says if it couldn't.
+router.post('/:id/hire', async (req, res, next) => {
+  try {
+    const order = await load(req, res)
+    if (!order) return
+    if (order.type !== 'scaffolding') return res.status(400).json({ error: 'Only a scaffolding works order is hired.' })
+    if (!isAccepted(order.status)) return res.status(409).json({ error: order.displayNo + ' has to be accepted by the scaffolder first.' })
+    const b = req.body || {}
+    if (!ACCEPTED_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Choose the hire status.' })
+    if (b.status === order.status) return res.status(409).json({ error: order.displayNo + ' is already ' + order.status.toLowerCase() + '.' })
+    const date = b.date ? new Date(b.date) : new Date()
+    if (Number.isNaN(date.getTime()) || date > new Date(Date.now() + 60000)) return res.status(400).json({ error: 'Enter a date that isn’t in the future.' })
+
+    let emailed = ''
+    if (b.status === 'Pending removal' && b.email === true) {
+      const sub = order.subcontractor ? await Subcontractor.findById(order.subcontractor).lean() : null
+      const to = contactOf(sub, order.contact)?.email || sub?.email || order.emails.at(-1)?.to
+      if (!gmailReady()) return res.status(409).json({ error: 'Gmail isn’t connected, so the removal request can’t be emailed. Untick the email and tell them yourself.' })
+      if (!isEmail(to)) return res.status(400).json({ error: 'There’s no email address for ' + (order.subcontractorName || 'the scaffolder') + '. Untick the email and tell them yourself.' })
+      const fields = Object.fromEntries(order.fields)
+      await sendMail({
+        to,
+        replyTo: isEmail(req.user.email) ? req.user.email : '',
+        subject: 'Removal request: ' + titleOf(order) + ' – Watten Power',
+        text: 'Hello' + (fields.contactName ? ' ' + fields.contactName.split(' ')[0] : '') + ',\n\n' +
+          'Please dismantle and remove the scaffold under ' + titleOf(order) + (fields.siteAddress ? ' at ' + fields.siteAddress.replace(/\n/g, ', ') : '') +
+          '. Under clause 9 it should be removed, and the site left clear, within 3 working days of this request.\n\n' +
+          'Please reply to confirm the date it will come down.\n\nKind regards,\n' + req.user.name + '\nWatten Power',
+      })
+      emailed = to
+    }
+
+    const changed = await WorksOrder.findOneAndUpdate(
+      { _id: order._id, status: order.status, updatedAt: order.updatedAt },
+      { $set: { status: b.status, hire: hireDates(order.hire, b.status, date) } },
+      { new: true },
+    )
+    if (!changed) return res.status(409).json({ error: 'This works order has just changed. Reload it.' })
+    await Activity.create({
+      type: 'installation',
+      text: 'Scaffolding works order ' + changed.displayNo + ': ' + b.status.toLowerCase() + (emailed ? ' (removal requested from ' + emailed + ')' : ''),
+      refId: changed.installation,
+      by: req.user.name,
+    })
+    const jobNote = await jobFollowsHire(changed, req.user, { date, onSite: userCan(req.user, 'installationProgress', 'update') })
+    res.json({ ...(await view(changed)), jobNote, emailed })
   } catch (err) { next(err) }
 })
 

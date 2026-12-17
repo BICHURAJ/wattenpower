@@ -7,7 +7,14 @@ import mongoose from 'mongoose'
 //   Draft -> Issued (emailed) -> Accepted (the subcontractor signed it)
 //   Issued -> Accepted also happens when the subcontractor signs online.
 //   Issued / Accepted -> Draft, next revision (POST /:id/revise)
-export const WORKS_ORDER_STATUSES = ['Draft', 'Issued', 'Accepted', 'Cancelled']
+//   Scaffolding only, once accepted (POST /:id/hire):
+//   Accepted -> Hired (the scaffold is up) -> Pending removal (we've asked for it
+//   to be struck) -> Removed. These follow the job's scaffolding status too.
+export const HIRE_STATUSES = ['Hired', 'Pending removal', 'Removed']
+export const WORKS_ORDER_STATUSES = ['Draft', 'Issued', 'Accepted', ...HIRE_STATUSES, 'Cancelled']
+/** Accepted by the subcontractor, whatever has happened since. */
+export const ACCEPTED_STATUSES = ['Accepted', ...HIRE_STATUSES]
+export const isAccepted = (status) => ACCEPTED_STATUSES.includes(status)
 
 const EmailSchema = new mongoose.Schema({
   to: String,
@@ -38,6 +45,8 @@ const SignatureSchema = new mongoose.Schema({
 const WorksOrderSchema = new mongoose.Schema({
   orderNo: { type: String, unique: true },
   revision: { type: Number, default: 0 },
+  // installation: to the subcontractor doing the job; scaffolding: to the scaffolder (TYPES in worksOrder.js).
+  type: { type: String, enum: ['installation', 'scaffolding'], default: 'installation', index: true },
   installation: { type: mongoose.Schema.Types.ObjectId, ref: 'Installation', required: true, index: true },
   client: { type: mongoose.Schema.Types.ObjectId, ref: 'Client' },
   quotation: { type: mongoose.Schema.Types.ObjectId, ref: 'Quotation' },
@@ -59,6 +68,8 @@ const WorksOrderSchema = new mongoose.Schema({
   // The private "review and sign" link in the email. Only its hash is kept;
   // each email gets a new one, and it goes once signed, revised or cancelled.
   signToken: { hash: { type: String, index: true, sparse: true }, expiresAt: Date, to: String },
+  // Scaffolding hire, once accepted: when it went up, when removal was asked for, when it came down.
+  hire: { hiredAt: Date, removalRequestedAt: Date, removedAt: Date },
   emails: [EmailSchema], // every one sent, newest last
   sendingAt: Date, // set while an email is going out, so two clicks can't send two
   createdByName: String,
