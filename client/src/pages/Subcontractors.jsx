@@ -164,7 +164,10 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
     name: '', trades, companyNumber: '', vatNumber: '', address: '', postcode: '', website: '', email: '', phone: '',
     areas: '', hasEmployees: false, status: 'Active', rating: '', dayRate: '', paymentTerms: '',
     ...(sub || {}),
+    scaffold: { ...EMPTY_SCAFFOLD, ...(sub?.scaffold || {}) },
   }))
+  const setScaffold = (k, v) => setForm((f) => ({ ...f, scaffold: { ...f.scaffold, [k]: v } }))
+  const scaffolder = form.trades.includes('scaffolding')
   const [person, setPerson] = useState({ name: '', role: '', phone: '', email: '' }) // a new company's first contact
   const setPersonField = (k) => (e) => setPerson({ ...person, [k]: e.target.value })
   const [busy, setBusy] = useState(false)
@@ -177,7 +180,9 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
     setBusy(true)
     setError('')
     try {
-      const saved = sub ? await api.put('/subcontractors/' + sub._id, form) : await api.post('/subcontractors', { ...form, contact: person })
+      // Scaffolding details only for scaffolders.
+      const body = scaffolder ? form : { ...form, scaffold: undefined }
+      const saved = sub ? await api.put('/subcontractors/' + sub._id, body) : await api.post('/subcontractors', { ...body, contact: person })
       onSaved(saved)
     } catch (err) { setError(err.message) } finally { setBusy(false) }
   }
@@ -214,6 +219,7 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
             <select className="input" value={form.status} onChange={set('status')}>{config.statuses.map((s) => <option key={s}>{s}</option>)}</select>
           </Field>
         </div>
+        {scaffolder && <ScaffoldFields value={form.scaffold} set={setScaffold} services={config.scaffoldServices || {}} />}
         {!sub && (
           <fieldset className="rounded-lg bg-slate-50 p-3">
             <legend className="sr-only">Contact person</legend>
@@ -237,6 +243,72 @@ function CompanyModal({ config, sub, one = 'subcontractor', trades = [], onClose
         </div>
       </form>
     </Modal>
+  )
+}
+
+const EMPTY_SCAFFOLD = { services: [], nascMember: false, tg20: false, bespokeDesign: false, hireWeeks: '', weeklyRate: '', alterationsRate: '', noticeDays: '', priceGuide: '' }
+
+/** Scaffolding details: what they put up and their rates. The rates fill in scaffolding works orders. */
+function ScaffoldFields({ value, set, services }) {
+  const toggle = (k) => set('services', value.services.includes(k) ? value.services.filter((x) => x !== k) : [...value.services, k])
+  const tick = (k, label) => (
+    <label className="flex items-center gap-2 text-sm text-slate-700">
+      <input type="checkbox" checked={Boolean(value[k])} onChange={(e) => set(k, e.target.checked)} /> {label}
+    </label>
+  )
+  return (
+    <fieldset className="space-y-4 rounded-lg bg-slate-50 p-3">
+      <legend className="sr-only">Scaffolding details</legend>
+      <div>
+        <p className="text-sm font-medium text-slate-800">Scaffolding details</p>
+        <p className="text-xs text-slate-500">Their rates and standard hire period fill in a scaffolding works order when you choose them.</p>
+      </div>
+      <div>
+        <p className="label">What they put up</p>
+        <div className="flex flex-wrap gap-1.5">
+          {Object.entries(services).map(([k, label]) => (
+            <button key={k} type="button" onClick={() => toggle(k)}
+              className={'rounded-full border px-3 py-1 text-sm ' + (value.services.includes(k) ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300')}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {tick('nascMember', 'NASC member')}
+        {tick('tg20', 'Provides TG20 compliance sheets')}
+        {tick('bespokeDesign', 'Can provide a bespoke design')}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Standard hire period (weeks)"><input className="input" type="number" min="0" value={value.hireWeeks ?? ''} onChange={(e) => set('hireWeeks', e.target.value)} /></Field>
+        <Field label="Hire extension rate £ per week (ex VAT)"><input className="input" type="number" min="0" step="0.01" value={value.weeklyRate ?? ''} onChange={(e) => set('weeklyRate', e.target.value)} /></Field>
+        <Field label="Alterations rate"><input className="input" maxLength={200} value={value.alterationsRate || ''} onChange={(e) => set('alterationsRate', e.target.value)} placeholder="e.g. £45 per hour, or quoted" /></Field>
+        <Field label="Notice needed (working days)"><input className="input" type="number" min="0" value={value.noticeDays ?? ''} onChange={(e) => set('noticeDays', e.target.value)} /></Field>
+      </div>
+      <Field label="Price guide">
+        <textarea className="input" rows={3} maxLength={1000} value={value.priceGuide || ''} onChange={(e) => set('priceGuide', e.target.value)} placeholder="e.g. 2-storey front elevation, 4 weeks: £650; loading bay: £150" />
+      </Field>
+    </fieldset>
+  )
+}
+
+/** A scaffolder's details on their Overview. */
+function ScaffoldOverview({ sub, cfg }) {
+  const s = sub.scaffold || {}
+  const offers = [s.nascMember && 'NASC member', s.tg20 && 'TG20 compliance sheets', s.bespokeDesign && 'Bespoke design'].filter(Boolean)
+  return (
+    <div className="mt-4 border-t border-slate-100 pt-3">
+      <p className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">Scaffolding details</p>
+      <dl className="grid gap-x-8 sm:grid-cols-2 text-sm divide-y divide-slate-50">
+        <Row label="Puts up">{(s.services || []).map((k) => cfg.scaffoldServices?.[k] || k).join(', ')}</Row>
+        <Row label="Offers">{offers.join(', ')}</Row>
+        <Row label="Standard hire">{s.hireWeeks != null ? s.hireWeeks + ' week' + (s.hireWeeks === 1 ? '' : 's') : ''}</Row>
+        <Row label="Hire extension">{s.weeklyRate != null ? money(s.weeklyRate) + ' per week ex VAT' : ''}</Row>
+        <Row label="Alterations">{s.alterationsRate}</Row>
+        <Row label="Notice needed">{s.noticeDays != null ? s.noticeDays + ' working day' + (s.noticeDays === 1 ? '' : 's') : ''}</Row>
+      </dl>
+      {s.priceGuide && <p className="mt-2 whitespace-pre-line rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700"><span className="font-medium">Price guide: </span>{s.priceGuide}</p>}
+    </div>
   )
 }
 
@@ -331,6 +403,7 @@ const Row = ({ label, children }) => (
 
 function Overview({ sub, cfg }) {
   return (
+    <>
     <dl className="grid gap-x-8 sm:grid-cols-2 text-sm divide-y divide-slate-50 py-2">
       <Row label="Trades">{(sub.trades || []).map((t) => cfg.trades[t]).join(', ')}</Row>
       <Row label="Status"><Badge>{sub.status}</Badge></Row>
@@ -347,6 +420,8 @@ function Overview({ sub, cfg }) {
       <Row label="Rating">{sub.rating != null ? '★'.repeat(Math.round(sub.rating)) + ' ' + sub.rating + '/5' : ''}</Row>
       <Row label="Primary contact">{sub.primaryContact ? sub.primaryContact.name + (sub.primaryContact.phone ? ' · ' + sub.primaryContact.phone : '') : ''}</Row>
     </dl>
+    {(sub.trades || []).includes('scaffolding') && <ScaffoldOverview sub={sub} cfg={cfg} />}
+    </>
   )
 }
 

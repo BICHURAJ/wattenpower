@@ -5,7 +5,7 @@ import SubcontractorFile from '../models/SubcontractorFile.js'
 import Installation from '../models/Installation.js'
 import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
-import { compliance, certState, configForClient, TRADES, CERT_TYPES, STATUSES, APPROVALS } from '../subcontractorRules.js'
+import { compliance, certState, configForClient, TRADES, CERT_TYPES, STATUSES, APPROVALS, SCAFFOLD_SERVICES } from '../subcontractorRules.js'
 import { scaffoldStatus, isOnSite } from '../scaffolding.js'
 import { noteLogRoutes } from './noteLog.js'
 
@@ -40,6 +40,21 @@ function companyFields(b = {}) {
   set('status', STATUSES.includes(b.status) ? b.status : 'Active')
   set('rating', num(b.rating, 5))
   set('dayRate', num(b.dayRate, 100000))
+  // Scaffolding details: { services, nascMember, tg20, bespokeDesign, hireWeeks, weeklyRate, alterationsRate, noticeDays, priceGuide }
+  if (b.scaffold && typeof b.scaffold === 'object') {
+    const s = b.scaffold
+    out.scaffold = {
+      services: Array.isArray(s.services) ? [...new Set(s.services.filter((k) => SCAFFOLD_SERVICES[k]))] : [],
+      nascMember: Boolean(s.nascMember),
+      tg20: Boolean(s.tg20),
+      bespokeDesign: Boolean(s.bespokeDesign),
+      hireWeeks: num(s.hireWeeks, 520),
+      weeklyRate: num(s.weeklyRate, 100000),
+      alterationsRate: text(s.alterationsRate, 200),
+      noticeDays: num(s.noticeDays, 365),
+      priceGuide: text(s.priceGuide, 1000),
+    }
+  }
   return out
 }
 

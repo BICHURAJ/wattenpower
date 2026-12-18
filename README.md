@@ -217,7 +217,10 @@ draft, except for details typed in by hand.
 one uses `docs/Scaffolding_Works_Order_Template_-_Watten_Power.docx`
 (`server/src/templates/scaffolding-works-order.docx`). It can only go to a
 subcontractor with the Scaffolding trade, and it starts with the job's scaffolder
-and dates from the Scaffolding panel. Issuing it books the job's scaffolding with
+and dates from the Scaffolding panel. Each scaffolder's **Scaffolding details**
+(Operations > Scaffolders > Edit: what they put up, NASC / TG20 / bespoke design,
+standard hire period, hire extension and alterations rates, notice, price guide)
+fill in the order's rates when they're chosen. Issuing it books the job's scaffolding with
 that scaffolder, unless a different one is already booked. Signing works the same
 way, in section 8. Once it's accepted, its "Scaffold hire" card moves it on:
 **Hired** (the scaffold is up), **Pending removal** (we've asked for it to be

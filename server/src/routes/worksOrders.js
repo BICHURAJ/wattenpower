@@ -6,7 +6,7 @@ import Subcontractor from '../models/Subcontractor.js'
 import Activity from '../models/Activity.js'
 import { userCan } from '../permissions.js'
 import { compliance } from '../subcontractorRules.js'
-import { SECTIONS, TYPES, cleanFields, contactOf, isType, missingFields, signatureImage, subcontractorFields, supervisorFor, typeOf } from '../worksOrder.js'
+import { SECTIONS, TYPES, applyScaffolder, cleanFields, contactOf, isType, missingFields, signatureImage, subcontractorFields, supervisorFor, typeOf } from '../worksOrder.js'
 import { DOCX, allFields, appUrl, sendDocument, contentHash, draftSignature, emailSignedCopy, fileName, newSignToken, orderDocx, sha256, signUrl, signatureSummary, signerDetails, titleOf, SIGN_DAYS } from '../worksOrderSigning.js'
 import { bookScaffolder, createWorksOrder, hireDates, jobFields, jobFollowsHire, syncDesign } from '../worksOrderService.js'
 import { gmailReady, isEmail, sendMail } from '../gmail.js'
@@ -166,6 +166,7 @@ router.put('/:id', async (req, res, next) => {
       order.subcontractorName = sub?.name
       order.contact = contactOf(sub)?._id
       for (const [k, v] of Object.entries(cleanFields(subcontractorFields(sub), order.type))) order.fields.set(k, v)
+      if (order.type === 'scaffolding') applyScaffolder(order.fields, sub) // their rates
     }
     if (b.contact) {
       const sub = order.subcontractor ? await Subcontractor.findById(order.subcontractor).lean() : null

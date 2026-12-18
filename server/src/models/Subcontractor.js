@@ -1,6 +1,6 @@
 import mongoose from 'mongoose'
 import { NoteSchema } from './NoteSchema.js'
-import { TRADES, CERT_TYPES, STATUSES, APPROVALS } from '../subcontractorRules.js'
+import { TRADES, CERT_TYPES, STATUSES, APPROVALS, SCAFFOLD_SERVICES } from '../subcontractorRules.js'
 
 // Operations > Subcontractors: the companies we bring in for electrical,
 // installation, roofing, scaffolding and groundworks, with their contacts,
@@ -48,6 +48,19 @@ const SubcontractorSchema = new mongoose.Schema({
   rating: { type: Number, min: 0, max: 5 },
   dayRate: { type: Number, min: 0 }, // £ ex VAT
   paymentTerms: { type: String, trim: true, maxlength: 200 },
+  // Scaffolders only (the scaffolding trade): what they offer and their rates.
+  // The rates fill in a scaffolding works order when they're chosen (worksOrder.js).
+  scaffold: {
+    services: { type: [{ type: String, enum: Object.keys(SCAFFOLD_SERVICES) }], default: undefined },
+    nascMember: Boolean,
+    tg20: Boolean, // provides TG20 compliance sheets
+    bespokeDesign: Boolean, // can provide a bespoke design
+    hireWeeks: { type: Number, min: 0 }, // standard hire period
+    weeklyRate: { type: Number, min: 0 }, // hire extension, £ per week ex VAT
+    alterationsRate: { type: String, trim: true, maxlength: 200 },
+    noticeDays: { type: Number, min: 0 }, // working days' notice to put it up
+    priceGuide: { type: String, trim: true, maxlength: 1000 }, // typical prices
+  },
   contacts: [ContactSchema],
   certificates: [CertificateSchema],
   noteLog: [NoteSchema],

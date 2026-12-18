@@ -5,7 +5,7 @@ import SiteSurvey from './models/SiteSurvey.js'
 import Subcontractor from './models/Subcontractor.js'
 import WorksOrder, { ACCEPTED_STATUSES, isAccepted } from './models/WorksOrder.js'
 import Activity from './models/Activity.js'
-import { cleanFields, contactOf, designChanges, designFields, fieldsFromJob, subcontractorFields, typeOf } from './worksOrder.js'
+import { applyScaffolder, cleanFields, contactOf, designChanges, designFields, fieldsFromJob, subcontractorFields, typeOf } from './worksOrder.js'
 import { isOnSite, scaffoldStatus, syncSteps } from './scaffolding.js'
 
 /** Everything the job already tells us, as works order fields of that kind. */
@@ -73,6 +73,7 @@ export async function createWorksOrder(installationId, user, type = 'installatio
       order.subcontractorName = sub.name
       order.contact = contactOf(sub)?._id
       for (const [k, v] of Object.entries(cleanFields(subcontractorFields(sub), type))) if (v) order.fields.set(k, v)
+      applyScaffolder(order.fields, sub)
     }
   } else order.designPulled = designFields(job)
   await order.save()

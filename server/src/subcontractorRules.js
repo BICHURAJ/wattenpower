@@ -17,6 +17,17 @@ export const TRADES = {
   other: 'Other',
 }
 
+// What a scaffolder puts up (Operations > Scaffolders > Scaffolding details).
+export const SCAFFOLD_SERVICES = {
+  tied: 'Independent tied scaffold',
+  edge: 'Roof edge protection',
+  loadingBay: 'Loading bay',
+  tower: 'Tower',
+  stairTower: 'Stair tower',
+  chimney: 'Chimney scaffold',
+  temporaryRoof: 'Temporary roof',
+}
+
 export const CERT_TYPES = {
   publicLiability: 'Public liability insurance',
   employersLiability: 'Employers’ liability insurance',
@@ -111,4 +122,4 @@ export function compliance(sub, now = Date.now()) {
   }
 }
 
-export const configForClient = () => ({ trades: TRADES, certTypes: CERT_TYPES, tradeCerts: TRADE_CERTS, alwaysRequired: ALWAYS_REQUIRED, statuses: STATUSES, approvals: APPROVALS, expiringDays: EXPIRING_DAYS })
+export const configForClient = () => ({ trades: TRADES, scaffoldServices: SCAFFOLD_SERVICES, certTypes: CERT_TYPES, tradeCerts: TRADE_CERTS, alwaysRequired: ALWAYS_REQUIRED, statuses: STATUSES, approvals: APPROVALS, expiringDays: EXPIRING_DAYS })

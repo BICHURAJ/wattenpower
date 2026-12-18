@@ -266,6 +266,27 @@ export function subcontractorFields(sub, contactId) {
 }
 
 /**
+ * A scaffolder's rates (Operations > Scaffolders > Scaffolding details), for a
+ * scaffolding works order. Their rates replace the last scaffolder's; their
+ * standard hire period (`hireWeeks`) only fills a blank (applyScaffolder).
+ */
+export function scaffolderFields(sub) {
+  const s = sub?.scaffold || {}
+  return {
+    extensionRate: s.weeklyRate ?? '',
+    alterationsRate: s.alterationsRate || '',
+    hireWeeks: s.hireWeeks || '',
+  }
+}
+
+/** Puts a scaffolder's rates on a works order's fields (a Map). */
+export function applyScaffolder(fields, sub) {
+  const { hireWeeks, ...rates } = cleanFields(scaffolderFields(sub), 'scaffolding')
+  for (const [k, v] of Object.entries(rates)) fields.set(k, v)
+  if (hireWeeks && !fields.get('hireWeeks')) fields.set('hireWeeks', hireWeeks)
+}
+
+/**
  * "System and products" as the job's system design has it (Operations > System
  * Design). Every key is there, '' where the design doesn't say.
  */
