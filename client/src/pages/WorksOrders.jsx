@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, qs, money, shortDate } from '../api'
 import { useAuth } from '../auth'
@@ -23,6 +23,24 @@ const StatusBadge = ({ status }) => <Badge tone={TONE[status]}>{status}</Badge>
 const TYPE_LABEL = { installation: 'Installation', scaffolding: 'Scaffolding' }
 const TypeBadge = ({ type }) => <Badge tone={type === 'scaffolding' ? 'violet' : 'slate'}>{TYPE_LABEL[type] || 'Installation'}</Badge>
 
+/**
+ * Runs `check` every `seconds` while `on`, and as soon as this tab is looked at
+ * again, so a works order signed elsewhere shows without reloading the page.
+ * Hidden tabs don't ask.
+ */
+function useCheck(on, seconds, check) {
+  const latest = useRef(check)
+  useEffect(() => { latest.current = check })
+  useEffect(() => {
+    if (!on) return undefined
+    const tick = () => { if (!document.hidden) latest.current() }
+    const timer = setInterval(tick, seconds * 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick) }
+  }, [on, seconds])
+}
+const waiting = (items) => Boolean(items?.some((o) => o.status === 'Issued'))
+
 /** format: 'docx' (Word) or 'pdf'. */
 async function downloadDocument(order, format = 'docx') {
   const blob = await api.blob('/works-orders/' + order._id + '/document' + (format === 'pdf' ? '?format=pdf' : ''))
@@ -42,7 +60,8 @@ export function WorksOrdersList() {
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('All')
   const [type, setType] = useState('All')
-  const { data, loading, error } = useFetch('/works-orders' + qs({ q, status, type }))
+  const { data, loading, error, reload } = useFetch('/works-orders' + qs({ q, status, type }))
+  useCheck(waiting(data?.items), 20, reload)
   return (
     <>
       <PageHeader title="Works Orders" subtitle="Installation works orders are drafted when a quotation is accepted; scaffolding ones are added from the job. Both are emailed to the subcontractor." />
@@ -83,7 +102,8 @@ export function WorksOrdersCard({ installationId }) {
   const navigate = useNavigate()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
-  const { data } = useFetch('/works-orders?installation=' + installationId)
+  const { data, reload } = useFetch('/works-orders?installation=' + installationId)
+  useCheck(waiting(data?.items), 20, reload)
   // type: installation (to the subcontractor doing the job) or scaffolding (to the scaffolder).
   const create = async (type) => {
     setBusy(type)
@@ -156,6 +176,21 @@ function WorksOrderPage({ initial, config }) {
   const engineers = useFetch(editing && can('engineers') ? '/engineers?limit=200' : null)
   const dirty = Object.keys(edits).length > 0
   const path = '/works-orders/' + order._id
+
+  // Waiting for the subcontractor: when they sign, the page updates by itself.
+  const shown = useRef(order)
+  useEffect(() => { shown.current = order }, [order])
+  useCheck(order.status === 'Issued' && !busy, 10, async () => {
+    const before = shown.current
+    const now = await api.get(path).catch(() => null) // offline for a moment: try again next time
+    // Nothing new, or something was done here meanwhile: leave the page as it is.
+    if (!now || shown.current !== before || now.updatedAt === before.updatedAt) return
+    setOrder(now)
+    if (now.status === 'Issued') return
+    setDialog('')
+    setError('')
+    setNotice(isAccepted(now.status) ? now.displayNo + ' has been signed by ' + now.acceptedName + ' and accepted.' : now.displayNo + ' is now ' + now.status.toLowerCase() + '.')
+  })
 
   const run = async (name, fn, message = '') => {
     setBusy(name)

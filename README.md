@@ -266,6 +266,9 @@ link in the user's own Gmail, to check and send. It needs update rights on works
 request logs. Set `APP_URL` to a public https address, or the links only open
 on your own computer.
 
+While an order is waiting to be signed, its page checks every 10 seconds (the
+lists every 20) and updates by itself once it's signed.
+
 Emails go from one Gmail account through the Gmail API. The app may only send
 from it, never read it. To connect the account:
 
