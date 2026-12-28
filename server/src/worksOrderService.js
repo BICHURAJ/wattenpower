@@ -192,6 +192,14 @@ export async function hireFollowsJob(job, status, user) {
   }
 }
 
+/** An installation works order's dates once it's at `status`: the stage's date set if it's new, later ones cleared. */
+export function workDates(work = {}, status, date) {
+  return {
+    startedAt: status === 'Accepted' ? undefined : work?.startedAt || date,
+    completedAt: status === 'Completed' ? date : undefined,
+  }
+}
+
 /** The hire dates once it's at `status`: the stage's date set if it's new, later ones cleared. */
 export function hireDates(hire = {}, status, date) {
   const h = { hiredAt: hire?.hiredAt, removalRequestedAt: hire?.removalRequestedAt, removedAt: hire?.removedAt }

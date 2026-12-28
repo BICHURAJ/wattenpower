@@ -7,14 +7,22 @@ import mongoose from 'mongoose'
 //   Draft -> Issued (emailed) -> Accepted (the subcontractor signed it)
 //   Issued -> Accepted also happens when the subcontractor signs online.
 //   Issued / Accepted -> Draft, next revision (POST /:id/revise)
+//   Installation only, once accepted (POST /:id/work):
+//   Accepted -> In Progress (they've started) -> Completed (their work is done)
 //   Scaffolding only, once accepted (POST /:id/hire):
 //   Accepted -> Hired (the scaffold is up) -> Pending removal (we've asked for it
 //   to be struck) -> Removed. These follow the job's scaffolding status too.
 export const HIRE_STATUSES = ['Hired', 'Pending removal', 'Removed']
-export const WORKS_ORDER_STATUSES = ['Draft', 'Issued', 'Accepted', ...HIRE_STATUSES, 'Cancelled']
+export const WORK_STATUSES = ['In Progress', 'Completed']
+export const WORKS_ORDER_STATUSES = ['Draft', 'Issued', 'Accepted', ...WORK_STATUSES, ...HIRE_STATUSES, 'Cancelled']
 /** Accepted by the subcontractor, whatever has happened since. */
-export const ACCEPTED_STATUSES = ['Accepted', ...HIRE_STATUSES]
+export const ACCEPTED_STATUSES = ['Accepted', ...WORK_STATUSES, ...HIRE_STATUSES]
 export const isAccepted = (status) => ACCEPTED_STATUSES.includes(status)
+
+/** It has gone out at some point (by email or a signing link), so it's a record to keep. */
+export const wasIssued = (order) => Boolean(order.emails?.length || order.issuedAt || order.revision)
+/** The same, as a query. */
+export const WAS_ISSUED = { $or: [{ 'emails.0': { $exists: true } }, { issuedAt: { $ne: null } }, { revision: { $gt: 0 } }] }
 
 const EmailSchema = new mongoose.Schema({
   to: String,
@@ -67,9 +75,11 @@ const WorksOrderSchema = new mongoose.Schema({
   issuedHash: String, // sha256 of the document last emailed
   // The private "review and sign" link in the email. Only its hash is kept;
   // each email gets a new one, and it goes once signed, revised or cancelled.
-  signToken: { hash: { type: String, index: true, sparse: true }, expiresAt: Date, to: String },
+  signToken: { hash: { type: String, index: true, sparse: true }, expiresAt: Date, to: String, shared: Boolean }, // shared: made by staff to pass on themselves, not emailed
   // Scaffolding hire, once accepted: when it went up, when removal was asked for, when it came down.
   hire: { hiredAt: Date, removalRequestedAt: Date, removedAt: Date },
+  // Installation work, once accepted: when they started and when they finished.
+  work: { startedAt: Date, completedAt: Date },
   emails: [EmailSchema], // every one sent, newest last
   sendingAt: Date, // set while an email is going out, so two clicks can't send two
   createdByName: String,

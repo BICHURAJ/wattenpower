@@ -6,7 +6,7 @@ import { allFields, emailSignedCopy, isSignToken, sendDocument, sha256, signerDe
 import { rateLimit } from '../middleware/rateLimit.js'
 
 // The subcontractor's side of a works order (client/src/pages/SignWorksOrder.jsx):
-// no account, just the private link from the email. They can read it, download
+// no account, just the private link, emailed or passed on by staff. They can read it, download
 // it and sign it, which accepts it. Mounted at /api/public/works-orders.
 const router = express.Router()
 
@@ -24,7 +24,8 @@ async function byToken(req, res) {
     res.status(404).json({ error: GONE })
     return null
   }
-  if (order.status === 'Issued' && !(order.signToken.expiresAt > new Date())) {
+  // Once signed, an emailed link still opens the signed copy; a shared one always expires.
+  if ((order.status === 'Issued' || order.signToken.shared) && !(order.signToken.expiresAt > new Date())) {
     res.status(410).json({ error: 'This link has expired. Please ask Watten Power to send the works order again.' })
     return null
   }
@@ -67,8 +68,12 @@ router.get('/:token/document', async (req, res, next) => {
   try {
     const order = await byToken(req, res)
     if (!order) return
-    await sendDocument(req, res, order) // ?format=pdf for a PDF
-  } catch (err) { next(err) }
+    await sendDocument(req, res, order, 'pdf') // never the Word file, which could be edited
+  } catch (err) {
+    if (err.status !== 503) return next(err)
+    console.error('[works order] PDF for a signing link:', err.message) // that message is for staff
+    res.status(503).json({ error: 'The PDF can’t be made right now. Please try again later, or ask Watten Power for a copy.' })
+  }
 })
 
 // The signatures in section 9, for the page: kind = issued | accepted (PNG).
@@ -112,8 +117,8 @@ router.post('/:token/sign', async (req, res, next) => {
     })
 
     // A signed copy for them and for whoever issued it.
-    await emailSignedCopy(signed, { name, how: 'online' })
-    res.json(summary(signed))
+    const copyEmailed = await emailSignedCopy(signed, { name, how: 'online' })
+    res.json({ ...summary(signed), copyEmailed })
   } catch (err) { next(err) }
 })
 

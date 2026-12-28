@@ -13,10 +13,12 @@ import { PageHeader, Card, Table, Badge, SearchInput, Select, Field, Modal, Bann
 // price, and emailing it (through Gmail) issues it. Each kind's form comes from
 // the server (server/src/worksOrder.js, GET /works-orders/config).
 
-const TONE = { Draft: 'amber', Issued: 'blue', Accepted: 'green', Hired: 'violet', 'Pending removal': 'amber', Removed: 'slate', Cancelled: 'red' }
+const TONE = { Draft: 'amber', Issued: 'blue', Accepted: 'green', 'In Progress': 'violet', Completed: 'green', Hired: 'violet', 'Pending removal': 'amber', Removed: 'slate', Cancelled: 'red' }
 // Scaffolding only, once accepted: the scaffold's hire (POST /works-orders/:id/hire).
 const HIRE = ['Accepted', 'Hired', 'Pending removal', 'Removed']
-const isAccepted = (status) => HIRE.includes(status)
+// Installation only, once accepted: the subcontractor's work (POST /works-orders/:id/work).
+const WORK = ['Accepted', 'In Progress', 'Completed']
+const isAccepted = (status) => HIRE.includes(status) || WORK.includes(status)
 const StatusBadge = ({ status }) => <Badge tone={TONE[status]}>{status}</Badge>
 const TYPE_LABEL = { installation: 'Installation', scaffolding: 'Scaffolding' }
 const TypeBadge = ({ type }) => <Badge tone={type === 'scaffolding' ? 'violet' : 'slate'}>{TYPE_LABEL[type] || 'Installation'}</Badge>
@@ -143,6 +145,7 @@ function WorksOrderPage({ initial, config }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [dialog, setDialog] = useState('') // 'send' | 'accept' | 'sign' | 'inperson' | 'person' | 'supervisor'
+  const [madeLink, setMadeLink] = useState(null) // { url, expiresAt } made on this visit: the server can't show it again
   const canEdit = can('worksOrders', 'update')
   const draft = order.status === 'Draft'
   const editing = canEdit && draft
@@ -192,8 +195,10 @@ function WorksOrderPage({ initial, config }) {
     }, 'Taken from the system design.')
   const revise = () => window.confirm('Change ' + order.displayNo + '? It goes back to a draft as the next revision, to be sent again.') &&
     run('revise', () => api.post(path + '/revise'))
-  const cancel = () => window.confirm('Cancel ' + order.displayNo + '?' + (order.emails.length ? ' The subcontractor isn’t told automatically.' : '')) &&
+  const cancel = () => window.confirm('Cancel ' + order.displayNo + '?' + (order.wasIssued ? ' The subcontractor isn’t told automatically.' : '')) &&
     run('cancel', () => api.post(path + '/cancel'))
+  const turnOffLink = () => window.confirm('Turn off the signing link for ' + order.displayNo + '? Whoever has it can no longer open or sign it.') &&
+    run('link', () => api.del(path + '/link'), 'Signing link turned off.')
   const remove = async () => {
     if (!window.confirm('Delete ' + order.displayNo + '? This cannot be undone.')) return
     if (await run('delete', () => api.del(path))) navigate('/works-orders')
@@ -256,8 +261,8 @@ function WorksOrderPage({ initial, config }) {
     signed: Boolean(theirs),
     note: theirs ? (theirs.witnessedBy ? 'Signed in person, with ' + theirs.witnessedBy + '.' : 'Signed online.')
       : isAccepted(order.status) ? 'Signed on paper (copy recorded by staff).'
-        : order.status === 'Issued' ? (order.signLink ? 'Waiting for ' + (order.fields.contactName || order.subcontractorName) + ' to sign online. The link was sent to ' + order.signLink.to + '.' : 'No signing link is open. Send it again for a new one.')
-          : order.status === 'Draft' ? 'The subcontractor signs once it’s sent: online from the link in the email, or here in person.' : '',
+        : order.status === 'Issued' ? (order.signLink ? 'Waiting for ' + (order.fields.contactName || order.subcontractorName) + ' to sign online. ' + (order.signLink.shared ? 'A link to share was made; it works until ' + shortDate(order.signLink.expiresAt) + '.' : 'The link was sent to ' + order.signLink.to + '.') : 'No signing link is open. Create one, or send it again.')
+          : order.status === 'Draft' ? 'The subcontractor signs once it’s sent: online from a link, or here in person.' : '',
     action: canEdit && order.status === 'Issued' && (
       <div className="flex flex-wrap gap-2">
         {button('Sign in person', () => setDialog('inperson'), 'btn-primary')}
@@ -272,7 +277,7 @@ function WorksOrderPage({ initial, config }) {
         <Link to="/works-orders" className="btn-secondary">Back</Link>
         <button className="btn-secondary" onClick={() => download('pdf')} disabled={Boolean(busy)}>{busy === 'download-pdf' ? 'Making PDF...' : 'Download PDF'}</button>
         <button className="btn-secondary" onClick={() => download('docx')} disabled={Boolean(busy)}>{busy === 'download-docx' ? 'Preparing...' : 'Download Word file'}</button>
-        {can('worksOrders', 'delete') && !order.emails.length && <button className="btn-secondary text-red-600 hover:bg-red-50" onClick={remove} disabled={Boolean(busy)}>Delete</button>}
+        {can('worksOrders', 'delete') && !order.wasIssued && <button className="btn-secondary text-red-600 hover:bg-red-50" onClick={remove} disabled={Boolean(busy)}>Delete</button>}
         {canEdit && !draft && order.status !== 'Cancelled' && (
           <>
             <button className="btn-secondary text-red-600 hover:bg-red-50" onClick={cancel} disabled={Boolean(busy)}>Cancel order</button>
@@ -282,6 +287,7 @@ function WorksOrderPage({ initial, config }) {
         )}
         {canEdit && order.status === 'Issued' && <button className="btn-secondary" onClick={() => setDialog('accept')} disabled={Boolean(busy)}>Record signed copy</button>}
         {editing && dirty && <button className="btn-secondary" onClick={save} disabled={Boolean(busy)}>{busy === 'save' ? 'Saving...' : 'Save'}</button>}
+        {editing && <button className="btn-secondary" onClick={async () => { if (await saveFirst()) setDialog('link') }} disabled={Boolean(busy)}>Create signing link</button>}
         {editing && <button className="btn-primary" onClick={openSend} disabled={Boolean(busy)}>Send by email</button>}
       </PageHeader>
       <Banner onDismiss={() => setError('')}>{error}</Banner>
@@ -361,6 +367,19 @@ function WorksOrderPage({ initial, config }) {
           {scaffolding && isAccepted(order.status) && (
             <HireCard order={order} canEdit={canEdit} busy={Boolean(busy)} onMove={(status) => setDialog('hire:' + status)} />
           )}
+          {canEdit && ['Draft', 'Issued'].includes(order.status) && (
+            <SigningLinkCard
+              order={order}
+              // Only while it's still the open link: not once it's replaced, turned off or revised.
+              url={madeLink && order.signLink?.expiresAt === madeLink.expiresAt ? madeLink.url : ''}
+              busy={Boolean(busy)}
+              onCreate={async () => { if (await saveFirst()) setDialog('link') }}
+              onTurnOff={turnOffLink}
+            />
+          )}
+          {!scaffolding && isAccepted(order.status) && (
+            <WorkCard order={order} canEdit={canEdit} busy={Boolean(busy)} onMove={(status) => setDialog('work:' + status)} />
+          )}
           {last && (
             <Card title="Emails sent">
               <ul className="space-y-2 text-sm">
@@ -380,6 +399,10 @@ function WorksOrderPage({ initial, config }) {
         <SendDialog order={order} ready={config.emailReady} onClose={() => setDialog('')}
           onUpdated={(updated, message) => { setOrder(updated); setDialog(''); setError(message) }}
           onSent={(sent, to) => { setOrder(sent); setDialog(''); setError(''); setNotice(sent.displayNo + ' sent to ' + to + '.') }} />
+      )}
+      {dialog === 'link' && (
+        <LinkDialog order={order} onClose={() => setDialog('')} onCreated={(saved, link) => { setOrder(saved); setMadeLink(link); setError(''); setNotice('') }}
+          onUpdated={(updated, message) => { setOrder(updated); setDialog(''); setError(message) }} />
       )}
       {dialog === 'supervisor' && (
         <ContactModal role="Technical supervisor" sub={{ _id: order.subcontractor, name: order.subcontractorName, contacts: order.contacts }} onClose={() => setDialog('')}
@@ -404,6 +427,10 @@ function WorksOrderPage({ initial, config }) {
       {dialog === 'inperson' && (
         <InPersonDialog order={order} onClose={() => setDialog('')}
           onSaved={(saved) => { setOrder(saved); setDialog(''); setNotice(saved.displayNo + ' signed by ' + saved.acceptedName + ' and accepted.') }} />
+      )}
+      {dialog.startsWith('work:') && (
+        <WorkDialog order={order} status={dialog.slice(5)} onClose={() => setDialog('')}
+          onSaved={(saved) => { setOrder(saved); setDialog(''); setError(''); setNotice(saved.displayNo + ': ' + saved.status.toLowerCase() + '.') }} />
       )}
       {dialog.startsWith('hire:') && (
         <HireDialog order={order} status={dialog.slice(5)} emailReady={config.emailReady} onClose={() => setDialog('')}
@@ -437,8 +464,8 @@ function Signatures({ order }) {
         <li className="flex gap-2">{mark(isAccepted(order.status))}<span>
           {accepted ? order.subcontractorName + ': signed ' + (accepted.witnessedBy ? 'in person' : 'online') + ' by ' + accepted.name + ', ' + when(accepted.at)
             : isAccepted(order.status) ? order.subcontractorName + ': signed copy recorded by staff'
-              : order.signLink ? 'Waiting for ' + order.subcontractorName + ' to sign online (link sent to ' + order.signLink.to + ', works until ' + shortDate(order.signLink.expiresAt) + ')'
-                : order.subcontractorName + ': no signing link is open. Send it again for a new one, or record a signed copy.'}
+              : order.signLink ? 'Waiting for ' + order.subcontractorName + ' to sign online (' + (order.signLink.shared ? 'link made to share' : 'link sent to ' + order.signLink.to) + ', works until ' + shortDate(order.signLink.expiresAt) + ')'
+                : order.subcontractorName + ': no signing link is open. Create one, send it again, or record a signed copy.'}
         </span></li>
       </ul>
     </div>
@@ -634,6 +661,131 @@ function SendDialog({ order, ready, onClose, onUpdated, onSent }) {
   )
 }
 
+/** Gmail's compose window with the signing link written in, to check and send from the user's own account. Nothing is attached: they can download it from the link. */
+function gmailUrl(order, link) {
+  const title = order.title || 'Works Order ' + order.displayNo
+  const name = (order.fields.contactName || '').split(' ')[0]
+  const body = 'Hello' + (name ? ' ' + name : '') + ',\n\nPlease review and sign ' + title + ' using this private link:\n\n' + link.url +
+    '\n\nYou can read and download the works order there. The link is for you only and works until ' + shortDate(link.expiresAt) +
+    '. If anything needs changing, please reply to this email instead of signing.\n\nKind regards,\n' + (order.issuedBy ? order.issuedBy + '\n' : '') + 'Watten Power'
+  return 'https://mail.google.com/mail/?' + new URLSearchParams({ view: 'cm', fs: '1', to: order.email?.to || '', su: title + ' to sign – Watten Power', body })
+}
+const isLocal = (url) => ['localhost', '127.0.0.1'].includes(new URL(url).hostname)
+const GmailButton = ({ order, link, className = '' }) => (
+  <a className={'btn-secondary ' + className} href={gmailUrl(order, link)} target="_blank" rel="noopener noreferrer">Email in Gmail</a>
+)
+
+/** The subcontractor's signing link: the link itself if it was made on this visit, else where it stands. */
+function SigningLinkCard({ order, url, busy, onCreate, onTurnOff }) {
+  const [copied, setCopied] = useState('') // the link last copied
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(url)
+    } catch { /* clipboard blocked: the link is still shown to copy by hand */ }
+  }
+  const open = order.signLink
+  return (
+    <Card title="Signing link">
+      {url && (
+        <div className="mb-3 space-y-2">
+          <input className="input text-xs" readOnly aria-label="Signing link" value={url} onFocus={(e) => e.target.select()} />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn-primary text-xs px-3 py-1.5" onClick={copy}>{copied === url ? 'Copied' : 'Copy link'}</button>
+            <GmailButton order={order} link={{ url, expiresAt: open.expiresAt }} className="text-xs px-3 py-1.5" />
+          </div>
+          {isLocal(url) && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">This link only opens on this computer. Set APP_URL to the web app’s public https address before sending it to anyone.</p>}
+        </div>
+      )}
+      <p className="text-sm text-slate-600">
+        {!open ? 'No link is open. Create one for ' + (order.subcontractorName || 'the subcontractor') + ' to review and sign online, and send it to them yourself.'
+          : url ? 'Works until ' + shortDate(open.expiresAt) + '. Copy it before you leave this page.'
+            : (open.shared ? 'A link is open' : 'A link was emailed to ' + open.to) + ', until ' + shortDate(open.expiresAt) + '. For security it can’t be shown again; a new one replaces it.'}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className={(open ? 'btn-secondary' : 'btn-primary') + ' text-xs px-3 py-1.5'} disabled={busy} onClick={onCreate}>{open ? 'New link' : 'Create signing link'}</button>
+        {open && <button type="button" className="btn-secondary text-xs px-3 py-1.5" disabled={busy} onClick={onTurnOff}>Turn off link</button>}
+      </div>
+    </Card>
+  )
+}
+
+/** A private signing link to pass on ourselves. On a draft, making it issues the works order. It's shown once: the server keeps only its hash. */
+function LinkDialog({ order, onClose, onCreated, onUpdated }) {
+  const { can, user } = useAuth()
+  const [first] = useState(order.status === 'Draft')
+  const ours = order.signatures?.issued
+  const needSignature = first && !(ours && !ours.stale && ours.userId === user?.id)
+  const [signature, setSignature] = useState(null)
+  const [link, setLink] = useState(null) // { url, expiresAt }
+  const [copied, setCopied] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const blocked = first && order.missing.length > 0
+  const create = async (force) => {
+    setBusy(true)
+    setError('')
+    try {
+      const made = await api.post('/works-orders/' + order._id + '/link' + (force ? '?force=1' : ''), { signature: needSignature ? signature : undefined })
+      const created = { url: made.url, expiresAt: made.expiresAt }
+      setLink(created)
+      onCreated(made.order, created)
+      setBusy(false)
+    } catch (err) {
+      setBusy(false)
+      if (err.data?.order) return onUpdated(err.data.order, err.message)
+      if (err.data?.problems && !force && can('subcontractors', 'update') && window.confirm(err.message + '\n\nIssue it to them anyway? This is recorded.')) return create(true)
+      setError(err.message)
+    }
+  }
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link.url)
+      setCopied(true)
+    } catch { /* clipboard blocked: the link is still shown to copy by hand */ }
+  }
+
+  if (link) {
+    const { protocol } = new URL(link.url)
+    const local = isLocal(link.url)
+    return (
+      <Modal open onClose={onClose} title={'Signing link for ' + order.displayNo} width="max-w-xl">
+        <div className="space-y-4">
+          {local ? <Banner>This link only opens on this computer. For subcontractors to use it, set APP_URL on the server to the web app’s public https address, then make a new one.</Banner>
+            : protocol !== 'https:' && <Banner>This link isn’t secure (http). Set APP_URL on the server to an https address before sharing it.</Banner>}
+          <div className="flex gap-2">
+            <input className="input min-w-0 flex-1" readOnly aria-label="Signing link" value={link.url} onFocus={(e) => e.target.select()} />
+            <button type="button" className="btn-primary" onClick={copy}>{copied ? 'Copied' : 'Copy link'}</button>
+          </div>
+          <p className="text-sm text-slate-600">Copy it now: once you leave this works order it can’t be shown again, only replaced. Send it only to {order.fields.contactName || order.subcontractorName}, as anyone with the link can read and sign this works order. It opens nothing else, and works until {shortDate(link.expiresAt)}.</p>
+          <div className="flex justify-end gap-2">
+            <GmailButton order={order} link={link} />
+            <button type="button" className="btn-secondary" onClick={onClose}>Done</button>
+          </div>
+        </div>
+      </Modal>
+    )
+  }
+  return (
+    <Modal open onClose={onClose} title={'Create a signing link for ' + order.displayNo} width="max-w-xl">
+      <form onSubmit={(e) => { e.preventDefault(); create() }} className="space-y-4">
+        <Banner>{error || (blocked && 'Fill in first: ' + order.missing.join(', ') + '.')}</Banner>
+        <p className="text-sm text-slate-600">A private link for {order.subcontractorName || 'the subcontractor'} to review and sign this works order without an account. You send it to them yourself; nothing is emailed.{first ? ' Creating it issues the works order and locks its details.' : ' Any earlier link stops working.'}</p>
+        {needSignature && (
+          <fieldset className="rounded-lg border border-slate-200 p-3">
+            <legend className="px-1 text-sm font-medium text-slate-700">Your signature, as {user?.name}, for Watten Power</legend>
+            <SignaturePad name={user?.name || ''} onChange={setSignature} disabled={busy} />
+          </fieldset>
+        )}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+          <button className="btn-primary" disabled={busy || blocked || (needSignature && !signature)}>{busy ? 'Creating...' : needSignature ? 'Sign and create link' : 'Create link'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 /** Watten Power signs a draft (section 9). It goes out with the works order when it's sent. */
 function SignDialog({ order, onClose, onSaved }) {
   const { user } = useAuth()
@@ -693,6 +845,71 @@ function InPersonDialog({ order, onClose, onSaved }) {
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
           <button className="btn-primary" disabled={busy || !signature || !form.agree || form.name.trim().length < 2}>{busy ? 'Signing...' : 'Sign and accept'}</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+// --- Installation work, once accepted ---------------------------------------------------------------
+
+const WORK_STEPS = [
+  { status: 'In Progress', label: 'In progress', date: 'startedAt', action: 'Mark in progress', help: 'The subcontractor has started the works.' },
+  { status: 'Completed', label: 'Completed', date: 'completedAt', action: 'Mark completed', help: 'The subcontractor has finished everything on this works order.' },
+]
+
+/** How far the subcontractor's work has got, with the next step and a way back. */
+function WorkCard({ order, canEdit, busy, onMove }) {
+  const at = WORK.indexOf(order.status) // 0 = accepted, not started
+  const next = WORK_STEPS[at] // undefined once completed
+  return (
+    <Card title="Work progress" action={<StatusBadge status={order.status} />}>
+      <ol className="space-y-2 text-sm">
+        {WORK_STEPS.map((step, i) => {
+          const done = i < at
+          return (
+            <li key={step.status} className="flex items-start gap-2">
+              <span className={'mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full ' + (done ? 'bg-emerald-500' : 'bg-slate-300')} />
+              <span className="min-w-0 flex-1">
+                <span className={done ? 'text-slate-900' : 'text-slate-500'}>{i === 0 && at > 1 ? 'Started' : step.label}</span>
+                {done && order.work?.[step.date] && <span className="text-slate-500"> · {shortDate(order.work[step.date])}</span>}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+      {canEdit && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {next && <button type="button" className="btn-primary text-xs px-3 py-1.5" disabled={busy} onClick={() => onMove(next.status)}>{next.action}</button>}
+          {at > 0 && <button type="button" className="btn-secondary text-xs px-3 py-1.5" disabled={busy} onClick={() => onMove(WORK[at - 1])}>Undo: back to {WORK[at - 1].toLowerCase()}</button>}
+        </div>
+      )}
+      <p className="mt-3 text-xs text-slate-500">This is the works order only. The job’s own progress is updated on the installation.</p>
+    </Card>
+  )
+}
+
+function WorkDialog({ order, status, onClose, onSaved }) {
+  const today = new Date().toISOString().slice(0, 10)
+  const step = WORK_STEPS.find((s) => s.status === status)
+  const back = WORK.indexOf(status) < WORK.indexOf(order.status)
+  const [date, setDate] = useState(today)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const save = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    try { onSaved(await api.post('/works-orders/' + order._id + '/work', { status, ...(back ? {} : { date }) })) } catch (err) { setError(err.message); setBusy(false) }
+  }
+  return (
+    <Modal open onClose={onClose} title={(back ? 'Back to ' + status.toLowerCase() : step.action) + ' – ' + order.displayNo}>
+      <form onSubmit={save} className="space-y-4">
+        <Banner>{error}</Banner>
+        <p className="text-sm text-slate-600">{back ? 'This undoes the last stage and clears its date.' : step.help}</p>
+        {!back && <Field label={status === 'Completed' ? 'Date completed' : 'Date started'} required><input className="input" type="date" required max={today} value={date} onChange={(e) => setDate(e.target.value)} /></Field>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
+          <button className="btn-primary" disabled={busy}>{busy ? 'Saving...' : back ? 'Go back' : step.action}</button>
         </div>
       </form>
     </Modal>

@@ -4,7 +4,7 @@ import Client from '../models/Client.js'
 import Certification from '../models/Certification.js'
 import Grant from '../models/Grant.js'
 import Ticket from '../models/Ticket.js'
-import WorksOrder from '../models/WorksOrder.js'
+import WorksOrder, { WAS_ISSUED } from '../models/WorksOrder.js'
 import Activity from '../models/Activity.js'
 import { crudRouter } from '../middleware/crud.js'
 import { syncInstallation } from '../quoteProgress.js'
@@ -177,7 +177,7 @@ router.delete('/:id', async (req, res, next) => {
     const [grants, tickets, orders] = await Promise.all([
       Grant.countDocuments({ installation: install._id }),
       Ticket.countDocuments({ installation: install._id }),
-      WorksOrder.countDocuments({ installation: install._id, 'emails.0': { $exists: true } }),
+      WorksOrder.countDocuments({ installation: install._id, ...WAS_ISSUED }),
     ])
     if (grants || tickets || orders) {
       const linked = [

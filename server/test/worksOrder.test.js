@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { unzipSync, strFromU8 } from 'fflate'
 import { deflateSync } from 'node:zlib'
 import { SECTIONS, TYPES, cleanFields, fieldsOf, designChanges, designFields, fieldsFromJob, missingFields, printedSections, signatureImage, supervisorFor, worksOrderDocx } from '../src/worksOrder.js'
-import { isSignToken, newSignToken, sha256 } from '../src/worksOrderSigning.js'
+import { isSignToken, newSignToken, redactUrl, sha256 } from '../src/worksOrderSigning.js'
 import { buildMessage, isEmail } from '../src/gmail.js'
 
 const documentXml = (fields, type) => strFromU8(unzipSync(new Uint8Array(worksOrderDocx(fields, {}, type)))['word/document.xml'])
@@ -191,6 +191,20 @@ test('signing links are random and only their hash is kept', () => {
   assert.ok(!isSignToken(a.token + 'x') && !isSignToken('../../etc'))
 })
 
+test('a signing link’s token never reaches the request log', () => {
+  const { token } = newSignToken('', new Date())
+  for (const end of ['', '/sign', '/document?format=pdf', '/signatures/issued']) {
+    assert.equal(redactUrl('/api/public/works-orders/' + token + end), '/api/public/works-orders/[token]' + end)
+  }
+  assert.equal(redactUrl('/api/works-orders/abc'), '/api/works-orders/abc')
+})
+
+test('an order that has gone out by link, email or an earlier revision is kept', async () => {
+  const { wasIssued } = await import('../src/models/WorksOrder.js')
+  assert.ok(!wasIssued({ emails: [], revision: 0 }))
+  assert.ok(wasIssued({ emails: [], issuedAt: new Date() }) && wasIssued({ emails: [{}] }) && wasIssued({ emails: [], revision: 1 }))
+})
+
 test('scaffolding hire dates follow the stage it has reached', async () => {
   const { hireDates } = await import('../src/worksOrderService.js')
   const d1 = new Date('2026-12-18'); const d2 = new Date('2027-01-04'); const d3 = new Date('2027-01-07')
@@ -202,6 +216,20 @@ test('scaffolding hire dates follow the stage it has reached', async () => {
   // Back a stage: the later dates go, the earlier stay.
   assert.deepEqual(hireDates(h, 'Hired', d3), { hiredAt: d1, removalRequestedAt: undefined, removedAt: undefined })
   assert.deepEqual(hireDates(h, 'Accepted', d3), { hiredAt: undefined, removalRequestedAt: undefined, removedAt: undefined })
+})
+
+test('an accepted installation works order keeps when the work started and finished', async () => {
+  const { workDates } = await import('../src/worksOrderService.js')
+  const { isAccepted } = await import('../src/models/WorksOrder.js')
+  const d1 = new Date('2026-12-18'); const d2 = new Date('2026-12-21')
+  const started = workDates(undefined, 'In Progress', d1)
+  assert.deepEqual(started, { startedAt: d1, completedAt: undefined })
+  const done = workDates(started, 'Completed', d2)
+  assert.deepEqual(done, { startedAt: d1, completedAt: d2 })
+  assert.deepEqual(workDates(done, 'In Progress', d2), started) // back a stage
+  assert.deepEqual(workDates(done, 'Accepted', d2), { startedAt: undefined, completedAt: undefined })
+  // Still accepted: the signed copy and its link keep working.
+  assert.ok(isAccepted('In Progress') && isAccepted('Completed') && !isAccepted('Issued'))
 })
 
 test('the issue date is the date Watten Power signed, else the date it was sent', async () => {

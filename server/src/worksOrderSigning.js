@@ -11,6 +11,7 @@ import { docxToPdf } from './pdf.js'
 
 export const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 export const SIGN_DAYS = 30
+export const SHARED_LINK_DAYS = 7 // a link staff pass on themselves: shorter, as we can't tell where it ends up
 
 export const day = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '')
 export const sha256 = (data) => crypto.createHash('sha256').update(data).digest('hex')
@@ -52,10 +53,10 @@ export function orderDocx(order, issued = {}) {
   }, order.type)
 }
 
-/** Answers with the document as it stands: Word, or PDF with ?format=pdf. */
-export async function sendDocument(req, res, order) {
+/** Answers with the document as it stands: Word, or a PDF (?format=pdf unless `format` says). */
+export async function sendDocument(req, res, order, format = req.query.format) {
   const docx = orderDocx(order)
-  if (req.query.format === 'pdf') {
+  if (format === 'pdf') {
     const pdf = await docxToPdf(docx)
     res.set('Content-Disposition', 'attachment; filename="' + fileName(order, 'pdf') + '"')
     return res.type('pdf').send(pdf)
@@ -68,10 +69,13 @@ export async function sendDocument(req, res, order) {
 export const isSignToken = (token) => /^[A-Za-z0-9_-]{43}$/.test(String(token || ''))
 
 /** A new signing link for an email to `to`. Only `record` (with its hash) is stored. */
-export function newSignToken(to, now = new Date()) {
+export function newSignToken(to, now = new Date(), days = SIGN_DAYS) {
   const token = crypto.randomBytes(32).toString('base64url')
-  return { token, record: { hash: sha256(token), expiresAt: new Date(now.getTime() + SIGN_DAYS * 86400000), to } }
+  return { token, record: { hash: sha256(token), expiresAt: new Date(now.getTime() + days * 86400000), to } }
 }
+
+/** A URL safe to log: a signing link's token is a key, so it's left out. */
+export const redactUrl = (url) => String(url || '').replace(/(\/public\/works-orders\/)[^/?#]+/gi, '$1[token]')
 
 /** The web app's address for links (config APP_URL), or null if it isn't known. */
 export function appUrl() {
@@ -108,12 +112,12 @@ export const signatureSummary = (sig, order) => (sig?.at
     }
   : null)
 
-/** Emails the signed works order to the subcontractor, copied to whoever issued it. Never throws: it's accepted either way. */
+/** Emails the signed works order to the subcontractor, copied to whoever issued it. Never throws: it's accepted either way. Returns whether it was sent. */
 export async function emailSignedCopy(order, { name, how }) {
   const to = order.signToken?.to || order.emails.at(-1)?.to
-  if (!gmailReady() || !isEmail(to)) return
+  if (!gmailReady() || !isEmail(to)) return false
   const cc = isEmail(order.issueSignature?.email) ? order.issueSignature.email : ''
-  await sendMail({
+  return sendMail({
     to,
     cc,
     replyTo: cc,
@@ -121,7 +125,7 @@ export async function emailSignedCopy(order, { name, how }) {
     text: 'Thank you, ' + name + '.\n\n' + titleOf(order) + ' was signed ' + how + ' on ' + order.acceptedAt.toLocaleString('en-GB', { timeZone: 'Europe/London' }) +
       '. The signed copy is attached for your records.\n\nKind regards,\nWatten Power',
     attachments: [{ name: fileName(order), contentType: DOCX, data: orderDocx(order) }],
-  }).catch((err) => console.error('[works order] signed copy not emailed:', err.message))
+  }).then(() => true, (err) => { console.error('[works order] signed copy not emailed:', err.message); return false })
 }
 
 /** The request's details for the record of who signed. */

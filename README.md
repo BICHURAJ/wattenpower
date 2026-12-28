@@ -173,7 +173,7 @@ All endpoints are under `/api` and need a bearer token except where noted.
 | GET | `/works-orders/:id/document` | The works order as a Word file, or `?format=pdf` for a PDF |
 | POST | `/works-orders/:id/send`, `/accept`, `/revise`, `/cancel`, `/fill`, `/design` | Email it through Gmail (signed by the sender on first issue), record a signed paper copy, revise, cancel, fill blanks from the job, retake the system design |
 | POST/DELETE | `/works-orders/:id/sign`, POST `/sign-in-person` | Sign or unsign a draft for Watten Power; the subcontractor signs in person (accepts it) |
-| GET/POST | `/public/works-orders/:token`, `/document`, `/sign` | No sign-in: the subcontractor's signing link. View, download, and sign to accept (rate limited) |
+| GET/POST | `/public/works-orders/:token`, `/document`, `/sign` | No sign-in: the subcontractor's signing link. View, download as PDF, and sign to accept (rate limited) |
 | GET | `/easy-pv/status` | Whether Easy-PV is set up |
 | POST | `/easy-pv/projects/list` | Easy-PV projects created between `start` and `end` |
 | POST/GET/PUT | `/easy-pv/projects`, `/easy-pv/projects/:id` | Create, read, update an Easy-PV project |
@@ -212,6 +212,11 @@ in its blank cells. The fields are listed in `server/src/worksOrder.js`.
 "System and products" follows the job's system design while the order is a
 draft, except for details typed in by hand.
 
+Once the subcontractor has accepted an installation works order, its "Work
+progress" card moves it on: **In Progress**, then **Completed**, each with its
+date, and each can be undone (`POST /works-orders/:id/work`). The job's own
+status and progress steps don't change with it.
+
 **Scaffolding works orders.** On an installation, the Works orders card has
 "+ Subcontractor works order" and "+ Scaffolding works order". A scaffolding
 one uses `docs/Scaffolding_Works_Order_Template_-_Watten_Power.docx`
@@ -235,7 +240,7 @@ template. The Docker image installs LibreOffice. Running the server any other
 way, install LibreOffice yourself, or set `SOFFICE_PATH` to its `soffice`
 program. On Windows without LibreOffice, Microsoft Word is used if it's
 installed. Without either, "Download PDF" says so, and the Word file still
-works. Emails still attach the Word file.
+works for staff. The signing page only offers the PDF. Emails still attach the Word file.
 
 **E-signatures.** Whoever sends a works order first signs it on screen (draw,
 or type a name). The email ends with a private link,
@@ -250,6 +255,16 @@ link and the old one stops working. Revising or cancelling the order also
 closes the link. Section 9 on the works order page also has signing buttons. **Sign** signs a draft ahead of time: it goes out when the same person sends the order, and any change to the details clears it. **Sign in person** lets the subcontractor sign on a staff device, which accepts the order and records who was with them. "Record signed copy" is still there for paper signatures. Set
 `APP_URL` to the web app's address. Without it the link uses the first
 `CORS_ALLOWED_ORIGINS` entry.
+
+**Signing links to share.** "Create signing link" makes the same private link
+without emailing it, to pass on by WhatsApp or text (`POST /works-orders/:id/link`).
+On a draft it issues the order, with the same checks and signature as sending,
+so it works without Gmail connected. "Email in Gmail" opens a message with the
+link in the user's own Gmail, to check and send. It needs update rights on works orders, works for
+7 days, is shown only until you leave the page, and replaces any earlier link. "Turn off link" closes it
+(`DELETE /works-orders/:id/link`). Tokens are kept out of the API and nginx
+request logs. Set `APP_URL` to a public https address, or the links only open
+on your own computer.
 
 Emails go from one Gmail account through the Gmail API. The app may only send
 from it, never read it. To connect the account:

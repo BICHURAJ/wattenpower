@@ -1,6 +1,7 @@
 import express from 'express'
 import cors from 'cors'
 import morgan from 'morgan'
+import { redactUrl } from './worksOrderSigning.js'
 
 import apiRoutes from './routes/index.js'
 import publicWorksOrders from './routes/publicWorksOrders.js'
@@ -32,6 +33,8 @@ export function createApp(config) {
   const json = express.json({ limit: '2mb' })
   const ownLimit = (p) => p.startsWith('/api/photos') || p.startsWith('/api/client-documents') || p.startsWith('/api/subcontractor-files')
   app.use((req, res, next) => (ownLimit(req.path) ? next() : json(req, res, next)))
+  // Signing links carry their key in the address: never log it.
+  morgan.token('url', (req) => redactUrl(req.originalUrl || req.url))
   if (process.env.NODE_ENV !== 'test') app.use(morgan('dev'))
 
   app.get('/api/health', (req, res) => res.json({ ok: true, service: 'watten-power-api' }))
